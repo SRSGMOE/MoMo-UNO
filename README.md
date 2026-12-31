@@ -82,7 +82,7 @@ npm run setup:vercel                # 自动完成全部配置
 
 `scripts/setup-vercel.mjs` 会自动完成：
 
-1. 通过 `vercel install upstash/upstash-kv --billing-plan free` 创建 Upstash Redis（美东，与 Vercel Functions 默认 `iad1` 同区）并连接项目，Marketplace 自动注入 `KV_REST_API_URL`、`KV_REST_API_TOKEN`、`REDIS_URL`。
+1. 通过 `vercel install upstash/upstash-kv --billing-plan free` 创建 Upstash Redis 并连接项目，Marketplace 自动注入 `KV_REST_API_URL`、`KV_REST_API_TOKEN`、`REDIS_URL`。区域必须与函数区域一致：`vercel.json` 已配置 `regions: ["sin1"]`（新加坡，面向中国大陆延迟更低），Upstash 主区域请选 **Singapore (Southeast)**；若改用其他区域，两处需同步修改。
 2. 读取注入值，同步写入 `UPSTASH_REDIS_REST_URL`、`UPSTASH_REDIS_REST_TOKEN`、`UPSTASH_REDIS_TCP_URL`。**代码层也已自动兼容 `KV_REST_API_*` 与 `REDIS_URL`**，无需手动添加别名。
 3. 自动写入默认 `ADMIN_PASSWORD=momouno` 与 `ADMIN_TOTP_SECRET=114514`，并用 `crypto.randomBytes` 生成强随机 `SESSION_SECRET`、`CRON_SECRET`，一次性写入 `production,preview,development`。**已存在的变量不会覆盖**，重复运行安全幂等。
 4. 打印初始管理员账号与默认凭据；临时 `.env` 文件用完即删。`SESSION_SECRET` 即使不配置也会由代码从 Upstash REST Token 自动派生稳定值，无需手工填写。
@@ -136,7 +136,7 @@ vercel --prod
 
 - 日常：**0 元/月**；节假日：Vercel Hobby 仍免费，Upstash 若超出 50 万命令按 `$0.20 / 10 万条` 计费（通常多几美元），建议设月度预算上限或切 Fixed $10/月。
 - WS 空闲 90 秒自动断开 + 每 5 分钟 `maxDuration` 强制重连，避免 Hobby 预置内存被长期挂着的连接耗尽。
-- 中国大陆直连 Vercel（默认 `iad1` 美东）的稳定性受网络环境影响，线下聚会现场建议先实测延迟与连接成功率；若不稳定，可将 `api/ws.ts` 与存储迁移到国内云服务，规则引擎与前端无需改动。
+- 面向中国大陆：项目函数区域已设 `sin1`（新加坡），Upstash 选 Singapore (Southeast) 与之匹配，可显著降低实时出牌与 WebSocket 延迟；但中国大陆直连 Vercel 的稳定性仍受网络环境影响（`*.vercel.app` 可能被污染或限速），建议绑定自定义域名并先实测；若仍不稳定，可将 `api/ws.ts` 与存储迁移到国内云服务，规则引擎与前端无需改动。
 
 ## 目录结构
 

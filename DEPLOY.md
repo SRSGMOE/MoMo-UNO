@@ -35,7 +35,7 @@ npm run setup:vercel                # 自动安装 Upstash 并写入全部密钥
 
 脚本 `scripts/setup-vercel.mjs` 自动完成：
 
-1. `vercel install upstash/upstash-kv --billing-plan free` 创建并连接 Upstash（美东，与 `iad1` 同区），注入 `KV_REST_API_URL` / `KV_REST_API_TOKEN` / `REDIS_URL`。
+1. `vercel install upstash/upstash-kv --billing-plan free` 创建并连接 Upstash，注入 `KV_REST_API_URL` / `KV_REST_API_TOKEN` / `REDIS_URL`。区域需与函数区域一致：`vercel.json` 已配置 `regions: ["sin1"]`（新加坡，面向中国大陆延迟更低），Upstash 主区域请选 **Singapore (Southeast)**。
 2. 同步写入 `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` / `UPSTASH_REDIS_TCP_URL`；代码层同时兼容两套命名，无需手动别名。
 3. 自动写入默认 `ADMIN_PASSWORD=momouno` 与 `ADMIN_TOTP_SECRET=114514`，并用 `crypto.randomBytes` 生成 `SESSION_SECRET`、`CRON_SECRET` 写入 production/preview/development；**已存在的变量不会覆盖**（可重复运行）。
 4. 打印初始管理员凭据；临时 `.env` 文件用完即删。`SESSION_SECRET` 即使不设置，代码也会在生产环境由 Upstash REST Token 自动派生稳定值。
@@ -44,9 +44,9 @@ npm run setup:vercel                # 自动安装 Upstash 并写入全部密钥
 
 ## 3. 手动配置 Upstash 与环境变量（备选）
 
-**方式 A（Marketplace）**：Vercel 控制台 → `Marketplace` → 搜索 **Upstash** → Install → Redis → Free → 区域选 **Washington, D.C., USA (East)**（与 Vercel Functions 默认 `iad1` 同区）→ 连接项目。自动注入 `KV_REST_API_URL`、`KV_REST_API_TOKEN`、`REDIS_URL`。
+**方式 A（Marketplace）**：Vercel 控制台 → `Storage` / `Marketplace` → 搜索 **Upstash** → Redis → Free → 主区域选 **Singapore (Southeast)**（与 `vercel.json` 的 `regions: ["sin1"]` 同区，面向中国大陆延迟更低）→ 连接项目。自动注入 `KV_REST_API_URL`、`KV_REST_API_TOKEN`、`REDIS_URL`。
 
-**方式 B（官网）**：upstash.com → Create database → Region 选 `US East (Virginia)` → Type 选 `Redis` → Free → 复制 REST URL / REST Token / TCP URL。
+**方式 B（官网）**：upstash.com → Create database → Region 选 `Singapore (ap-southeast-1)` → Type 选 `Redis` → Free → 复制 REST URL / REST Token / TCP URL。
 
 代码中的 `src/lib/env.ts` 会自动识别 `KV_REST_API_*` 与 `REDIS_URL`（仅 `redis://` / `rediss://`），且管理员密码、TOTP 密钥、会话密钥均有默认值或自动派生，因此手动配置时**只需提供 Upstash 连接信息**；下表其余变量均为可选覆盖项。
 
@@ -112,4 +112,4 @@ vercel --prod
 
 ## 7. 中国大陆访问提示
 
-Vercel 默认 `iad1`（美东）与 Upstash 美东同区延迟最低，但中国大陆直连 Vercel 的稳定性受网络环境影响。面向线下聚会现场使用时，建议先实测延迟与连接成功率；若不稳定，可将 `api/ws.ts` 与存储迁移到国内云服务，游戏规则引擎与前端无需改动。
+面向中国大陆：`vercel.json` 已将函数区域设为 `sin1`（新加坡），Upstash 主区域选 Singapore (Southeast) 与之同区可显著降低实时出牌与 WebSocket 延迟。但中国大陆直连 Vercel 的稳定性仍受网络环境影响（`*.vercel.app` 可能被污染或限速），建议绑定自定义域名并先实测延迟与连接成功率；若不稳定，可将 `api/ws.ts` 与存储迁移到国内云服务，游戏规则引擎与前端无需改动。

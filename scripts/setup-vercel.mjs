@@ -116,7 +116,7 @@ if (major < 69) fail(`Vercel CLI 版本过低（当前 ${versionText.trim()}）�
 
 try {
   if (!SKIP_INSTALL) {
-    console.log("\n[setup:vercel] 1/4 安装 Upstash Redis（Free，美东与 Functions 同区）...");
+    console.log("\n[setup:vercel] 1/4 安装 Upstash Redis（Free，区域请与 vercel.json 的 regions 保持一致，默认 sin1 新加坡）...");
     const installed = run(vercelCmd, [
       "install", "upstash/upstash-kv",
       "--name", "momo-uno-redis",
