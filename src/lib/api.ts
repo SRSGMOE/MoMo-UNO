@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifySessionToken } from "./auth";
 import { ServiceError, UnoService } from "./service";
+import { getSessionSecret } from "./env";
 import { getStore } from "./store";
 
 export function jsonError(error: unknown) {
@@ -25,7 +26,7 @@ export function getService(): UnoService {
 
 export async function requireAdmin(req: Request): Promise<string> {
   const token = req.headers.get("cookie")?.match(/momo_admin=([^;]+)/)?.[1];
-  const adminId = verifySessionToken(token, process.env.SESSION_SECRET || "dev-only-secret-change-me");
+  const adminId = verifySessionToken(token, getSessionSecret());
   if (!adminId) throw new ServiceError("请先登录管理员后台", "UNAUTHORIZED", 401);
   const user = await getStore().getUser(adminId);
   if (!user || user.role !== "admin" || user.status !== "active") {

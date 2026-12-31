@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { applyTimeout } from "@/lib/engine";
+import { getCronSecret } from "@/lib/env";
 import { getStore } from "@/lib/store";
 
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
+  const secret = getCronSecret();
   if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

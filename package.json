@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start -p 3000",
     "dev:vercel": "vercel dev",
+    "setup:vercel": "node scripts/setup-vercel.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"

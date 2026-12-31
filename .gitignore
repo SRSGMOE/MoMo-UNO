@@ -4,6 +4,8 @@ out/
 .env
 .env.local
 .env.*.local
+.env.vercel-auto
+.env.vercel-pulled
 .vercel
 *.log
 .DS_Store

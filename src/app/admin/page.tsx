@@ -5,6 +5,8 @@ import Link from "next/link";
 import { ArrowLeft, BarChart3, Shield, Sticker as StickerIcon, Users, Settings, ScrollText, LogOut, Plus, Trash2, Pencil, Ban, CheckCircle2 } from "lucide-react";
 import { Mascot } from "@/components/Mascot";
 import { AVATARS } from "@/lib/default-data";
+import { DEFAULT_ADMIN_PASSWORD, DEFAULT_ADMIN_TOTP_SECRET } from "@/lib/constants";
+import { generateTotpCode } from "@/lib/totp-client";
 import type { AuditLog, RoomSnapshot, Sticker, SystemConfig, User } from "@/lib/types";
 
 type Tab = "overview" | "rooms" | "stickers" | "users" | "config" | "audit";
@@ -72,10 +74,16 @@ export default function AdminPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault(); setError("");
     try {
-      await adminFetch("/api/admin/login", { method: "POST", body: JSON.stringify({ username, password, totp }) });
-      setPassword("");
+      // 未手填时自动按默认密钥 114514 生成当前验证码；服务端仍独立校验
+      const code = totp.trim() || await generateTotpCode(DEFAULT_ADMIN_TOTP_SECRET);
+      await adminFetch("/api/admin/login", { method: "POST", body: JSON.stringify({ username, password, totp: code }) });
+      setPassword(""); setTotp("");
       await loadAll();
     } catch (err) { setError((err as Error).message); }
+  };
+
+  const fillDefaultTotp = async () => {
+    setTotp(await generateTotpCode(DEFAULT_ADMIN_TOTP_SECRET));
   };
 
   const handleLogout = async () => {
@@ -146,11 +154,17 @@ export default function AdminPage() {
         <div className="panel-cute admin-panel p-8 text-center">
           <Mascot size={96} mood="judge" className="admin-mascot" />
           <h1 className="mt-3 text-2xl font-black">管理员后台</h1>
-          <p className="mb-6 text-xs font-bold text-ink-soft">仅限授权管理员访问 · 所有操作留痕</p>
+          <p className="mb-2 text-xs font-bold text-ink-soft">仅限授权管理员访问 · 所有操作留痕</p>
+          <p className="mb-5 rounded-2xl bg-cream px-3 py-2 text-[11px] font-bold text-ink-soft">
+            默认账号 <span className="text-sakura">admin</span> / 密码 <span className="text-sakura">{DEFAULT_ADMIN_PASSWORD}</span> · TOTP 密钥 {DEFAULT_ADMIN_TOTP_SECRET}（验证码自动填入）
+          </p>
           <form onSubmit={handleLogin} className="space-y-3 text-left">
             <input className="input-cute" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="管理员账号" />
-            <input className="input-cute" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" />
-            <input className="input-cute" value={totp} onChange={(e) => setTotp(e.target.value)} placeholder="TOTP 验证码（未开启可留空）" />
+            <input className="input-cute" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={`密码（默认 ${DEFAULT_ADMIN_PASSWORD}）`} />
+            <div className="flex gap-2">
+              <input className="input-cute flex-1" value={totp} onChange={(e) => setTotp(e.target.value)} placeholder="TOTP 验证码（留空自动生成）" />
+              <button className="btn-soft shrink-0 text-xs" type="button" onClick={() => void fillDefaultTotp()}>填入验证码</button>
+            </div>
             {error && <div className="rounded-2xl bg-sakura-soft px-3 py-2 text-xs font-bold">{error}</div>}
             <button className="btn-cute w-full bg-sakura" type="submit"><Shield size={16} /> 登录后台</button>
           </form>

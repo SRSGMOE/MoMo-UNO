@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { ROOM_CAPACITY, normalizeConfig } from "./config";
 import { AVATARS } from "./default-data";
 import { hashPassword, verifyPassword, verifyTotp, createSessionToken } from "./auth";
+import { getAdminTotpSecret, getSessionSecret } from "./env";
 import {
   advanceTurn, applyTimeout, buildRoomSnapshot, callUno, challengeUno,
   drawCard, kickPlayer, playCard, startGame as engineStartGame,
@@ -325,8 +326,8 @@ export class UnoService {
       throw new ServiceError("管理员账号或密码错误", "AUTH_FAILED", 401);
     }
     if (!verifyPassword(password, user.passwordHash)) throw new ServiceError("管理员账号或密码错误", "AUTH_FAILED", 401);
-    if (!verifyTotp(process.env.ADMIN_TOTP_SECRET, totp ?? "")) throw new ServiceError("二次验证码错误", "TOTP_FAILED", 401);
-    const secret = process.env.SESSION_SECRET || "dev-only-secret-change-me";
+    if (!verifyTotp(getAdminTotpSecret(), totp ?? "")) throw new ServiceError("二次验证码错误", "TOTP_FAILED", 401);
+    const secret = getSessionSecret();
     return { token: createSessionToken(user.id, secret), user: (({ passwordHash: _p, ...rest }) => rest)(user) };
   }
 

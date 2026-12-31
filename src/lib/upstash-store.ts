@@ -3,6 +3,7 @@ import RedisClient from "ioredis";
 import { DEFAULT_CONFIG, normalizeConfig } from "./config";
 import { defaultAdmin, defaultStickers } from "./default-data";
 import { hashPassword } from "./auth";
+import { getAdminPassword, getRedisCredentials } from "./env";
 import type { AuditLog, Room, Sticker, SystemConfig, User } from "./types";
 import type { DataStore } from "./store";
 
@@ -12,20 +13,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class UpstashStore implements DataStore {
   private rest: Redis;
   private tcp: RedisClient | null = null;
+  private tcpUrl: string;
   private localSubs = new Map<string, Set<(payload: unknown) => void>>();
   private localRoomSubs = new Set<(code: string, payload: unknown) => void>();
   private ready: Promise<void>;
 
   constructor() {
-    if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
-      throw new Error("缺少 UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN");
+    const { restUrl, restToken, tcpUrl } = getRedisCredentials();
+    if (!restUrl || !restToken) {
+      throw new Error("缺少 Upstash Redis 凭据：请设置 KV_REST_API_URL / KV_REST_API_TOKEN 或 UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN");
     }
-    this.rest = new Redis({
-      url: process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN,
-    });
-    if (process.env.UPSTASH_REDIS_TCP_URL) {
-      this.tcp = new RedisClient(process.env.UPSTASH_REDIS_TCP_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    this.rest = new Redis({ url: restUrl, token: restToken });
+    this.tcpUrl = tcpUrl;
+    if (tcpUrl) {
+      this.tcp = new RedisClient(tcpUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
       this.tcp.on("error", () => { /* 断线由 ioredis 自动重连 */ });
     }
     this.ready = this.seed();
@@ -37,7 +38,7 @@ export class UpstashStore implements DataStore {
     const users = await this.rest.get<Record<string, User> | null>(PREFIX + "users");
     if (!users) {
       const admin = defaultAdmin();
-      admin.passwordHash = hashPassword(process.env.ADMIN_PASSWORD || "MomoUno@2026");
+      admin.passwordHash = hashPassword(getAdminPassword());
       await this.rest.set(PREFIX + "users", { [admin.id]: admin }, { nx: true });
     }
   }
@@ -147,7 +148,7 @@ export class UpstashStore implements DataStore {
       this.localSubs.get(channel)!.add(handler);
       return () => { this.localSubs.get(channel)?.delete(handler); };
     }
-    const sub = new RedisClient(process.env.UPSTASH_REDIS_TCP_URL!, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const sub = new RedisClient(this.tcpUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
     sub.on("error", () => { /* 自动重连 */ });
     sub.on("message", (_ch, message) => {
       try { handler(JSON.parse(message)); } catch { /* 忽略坏消息 */ }
@@ -161,7 +162,7 @@ export class UpstashStore implements DataStore {
       this.localRoomSubs.add(handler);
       return () => { this.localRoomSubs.delete(handler); };
     }
-    const sub = new RedisClient(process.env.UPSTASH_REDIS_TCP_URL!, { lazyConnect: true, maxRetriesPerRequest: 1 });
+    const sub = new RedisClient(this.tcpUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
     sub.on("error", () => { /* 自动重连 */ });
     sub.on("pmessage", (_pattern, channel, message) => {
       try {

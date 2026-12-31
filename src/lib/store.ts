@@ -2,6 +2,7 @@ import { DEFAULT_CONFIG, normalizeConfig } from "./config";
 import { defaultAdmin, defaultStickers } from "./default-data";
 import type { AuditLog, Room, Sticker, SystemConfig, User } from "./types";
 import { hashPassword } from "./auth";
+import { getAdminPassword, getRedisCredentials } from "./env";
 import { UpstashStore } from "./upstash-store";
 
 export interface DataStore {
@@ -46,7 +47,7 @@ export class MemoryStore implements DataStore {
     if (!seed) return;
     defaultStickers().forEach((s) => this.stickers.set(s.id, s));
     const admin = defaultAdmin();
-    admin.passwordHash = hashPassword(process.env.ADMIN_PASSWORD || "MomoUno@2026");
+    admin.passwordHash = hashPassword(getAdminPassword());
     this.users.set(admin.id, admin);
   }
 
@@ -110,8 +111,8 @@ let singleton: DataStore | null = null;
 export function getStore(): DataStore {
   if (singleton) return singleton;
   const driver = process.env.UNO_STORE_DRIVER;
-  const hasUpstash = Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
-  if (driver === "upstash" || (!driver && hasUpstash)) {
+  const { hasRest } = getRedisCredentials();
+  if (driver === "upstash" || (!driver && hasRest)) {
     singleton = new UpstashStore();
   } else {
     singleton = new MemoryStore();

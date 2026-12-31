@@ -14,7 +14,8 @@ beforeEach(() => {
 });
 
 async function admin() {
-  return svc.adminLogin("admin", process.env.ADMIN_PASSWORD || "MomoUno@2026");
+  const code = generateTotp(process.env.ADMIN_TOTP_SECRET || "114514");
+  return svc.adminLogin("admin", process.env.ADMIN_PASSWORD || "momouno", code);
 }
 
 describe("管理员后台与资源限制", () => {
@@ -71,11 +72,19 @@ describe("管理员后台与资源限制", () => {
     const secret = "JBSWY3DPEHPK3PXP";
     process.env.ADMIN_TOTP_SECRET = secret;
     const code = generateTotp(secret);
-    await expect(svc.adminLogin("admin", process.env.ADMIN_PASSWORD || "MomoUno@2026", "000000"))
+    await expect(svc.adminLogin("admin", process.env.ADMIN_PASSWORD || "momouno", "000000"))
       .rejects.toMatchObject({ code: "TOTP_FAILED" });
-    await expect(svc.adminLogin("admin", process.env.ADMIN_PASSWORD || "MomoUno@2026", code))
+    await expect(svc.adminLogin("admin", process.env.ADMIN_PASSWORD || "momouno", code))
       .resolves.toHaveProperty("token");
     delete process.env.ADMIN_TOTP_SECRET;
+  });
+
+  it("默认 TOTP 密钥 114514 与浏览器端生成的验证码一致", async () => {
+    const { generateTotpCode } = await import("@/lib/totp-client");
+    const now = Date.now();
+    const code = await generateTotpCode("114514", now);
+    expect(code).toBe(generateTotp("114514", now));
+    await expect(svc.adminLogin("admin", "momouno", code)).resolves.toHaveProperty("token");
   });
 
   it("快照按玩家裁剪手牌，不泄露他人牌面", async () => {
