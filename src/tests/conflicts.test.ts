@@ -65,6 +65,26 @@ describe("规则冲突与边界审计", () => {
     await expect(svc.joinRoom(snap.code, null, "p_000002", "玩家2")).resolves.toBeTruthy();
   });
 
+  it("请人出去仅限非游戏阶段：游戏中服务端拒绝，等待期可踢且被踢者快照返回 KICKED", async () => {
+    const snap = await svc.createRoom({ type: "normal", clientId: "p_000001", name: "房主" });
+    await svc.joinRoom(snap.code, null, "p_000002", "玩家2");
+    await svc.joinRoom(snap.code, null, "p_000003", "玩家3");
+
+    await svc.dispatchAction(snap.code, "p_000001", { type: "start_game" });
+    await expect(svc.dispatchAction(snap.code, "p_000001", { type: "kick_player", targetId: "p_000002" }))
+      .rejects.toMatchObject({ code: "GAME_IN_PROGRESS", status: 409 });
+    const duringGame = await svc.getSnapshot(snap.code, "p_000002");
+    expect(duringGame.players.some((p) => p.id === "p_000002")).toBe(true);
+
+    const waiting = await svc.createRoom({ type: "normal", clientId: "p_000004", name: "房主2" });
+    await svc.joinRoom(waiting.code, null, "p_000005", "玩家5");
+    await svc.dispatchAction(waiting.code, "p_000004", { type: "kick_player", targetId: "p_000005" });
+    const hostView = await svc.getSnapshot(waiting.code, "p_000004");
+    expect(hostView.players.some((p) => p.id === "p_000005")).toBe(false);
+    await expect(svc.getSnapshot(waiting.code, "p_000005")).rejects.toMatchObject({ code: "KICKED", status: 403 });
+    await expect(svc.joinRoom(waiting.code, null, "p_000005", "玩家5")).rejects.toMatchObject({ code: "KICKED" });
+  });
+
   it("非房主不能踢人、开局、改密码或续桌", async () => {
     const snap = await svc.createRoom({ type: "normal", password: "", clientId: "p_000001", name: "房主" });
     await svc.joinRoom(snap.code, null, "p_000002", "玩家2");

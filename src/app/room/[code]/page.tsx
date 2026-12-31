@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Copy, Crown, LogOut, Play, Send, ShieldAlert, Smile, Timer, UserX, Lock, PlusCircle } from "lucide-react";
 import { Mascot } from "@/components/Mascot";
 import { CardBack, COLOR_HEX, UnoCard } from "@/components/UnoCard";
-import { apiFetch, getClientId, getProfile, wsUrl } from "@/lib/client";
+import { apiFetch, ApiError, getClientId, getProfile, wsUrl } from "@/lib/client";
 import { canPlay } from "@/lib/engine";
 import type { CardColor, GameAction, PersonalSnapshot } from "@/lib/types";
 
@@ -22,9 +22,34 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
   const [showStickers, setShowStickers] = useState(false);
   const [pendingWild, setPendingWild] = useState<string | null>(null);
   const [wsState, setWsState] = useState<"connecting" | "online" | "polling">("connecting");
+  const [kickTarget, setKickTarget] = useState<{ id: string; name: string; avatar: string } | null>(null);
+  const [bubble, setBubble] = useState<{ playerId: string; text: string } | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const kickedRef = useRef(false);
+  const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { void params.then((p) => setCode(p.code.toUpperCase())); }, [params]);
+
+  useEffect(() => () => {
+    if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
+  }, []);
+
+  const showBubble = useCallback((playerId: string, text: string) => {
+    setBubble({ playerId, text });
+    if (bubbleTimerRef.current) clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = setTimeout(() => setBubble(null), 2400);
+  }, []);
+
+  const leaveForKick = useCallback((roomCode: string, message: string) => {
+    if (kickedRef.current) return;
+    kickedRef.current = true;
+    try {
+      window.sessionStorage.setItem("momo_kicked_notice", JSON.stringify({
+        code: roomCode, message, at: Date.now(),
+      }));
+    } catch { /* 忽略存储异常 */ }
+    window.location.href = "/";
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!code) return;
@@ -34,20 +59,34 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       setClockOffset(res.room.serverNow - Date.now());
       setError("");
     } catch (e) {
-      setError((e as Error).message);
+      const err = e as ApiError;
+      if (err.code === "KICKED") {
+        leaveForKick(code, err.message || "你已被房主请出房间");
+        return;
+      }
+      setError(err.message);
     }
-  }, [code]);
+  }, [code, leaveForKick]);
 
-  const send = useCallback(async (action: GameAction) => {
-    if (!code) return;
+  const send = useCallback(async (
+    action: GameAction,
+    options?: { silent?: boolean },
+  ): Promise<{ ok: boolean; error?: string; code?: string }> => {
+    if (!code) return { ok: false, error: "缺少房间号", code: "NO_ROOM" };
     try {
-      const res = await apiFetch<{ ok: boolean; error?: string }>(`/api/rooms/${code}/action`, {
+      const res = await apiFetch<{ ok: boolean; error?: string; code?: string }>(`/api/rooms/${code}/action`, {
         method: "POST", body: JSON.stringify(action),
       });
-      if (!res.ok) setNotice(res.error || "操作失败");
+      if (!res.ok) {
+        if (!options?.silent) setNotice(res.error || "操作失败");
+        return { ok: false, error: res.error, code: res.code };
+      }
       await refresh();
+      return { ok: true };
     } catch (e) {
-      setNotice((e as Error).message);
+      const err = e as ApiError;
+      if (!options?.silent) setNotice(err.message || "操作失败");
+      return { ok: false, error: err.message, code: err.code };
     }
   }, [code, refresh]);
 
@@ -76,8 +115,17 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       ws.onopen = () => { retries = 0; setWsState("online"); };
       ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(ev.data) as { type: string; events?: Array<{ message: string }> };
+          const msg = JSON.parse(ev.data) as {
+            type: string;
+            events?: Array<{ type?: string; message?: string; playerId?: string }>;
+          };
           if (msg.type === "sync") {
+            const myId = getClientId();
+            const kickEvent = msg.events?.find((e) => e.type === "kick" && e.playerId === myId);
+            if (kickEvent) {
+              leaveForKick(code, kickEvent.message || "你已被房主请出房间");
+              return;
+            }
             void refresh();
             const last = msg.events?.slice(-1)[0];
             if (last?.message) setNotice(last.message);
@@ -116,7 +164,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       if (reconnectTimer) clearTimeout(reconnectTimer);
       clearInterval(pingTimer);
     };
-  }, [code, refresh, send]);
+  }, [code, refresh, send, leaveForKick]);
 
   useEffect(() => {
     const t = setInterval(() => setTick(Date.now()), 250);
@@ -149,6 +197,38 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     await apiFetch(`/api/rooms/${code}`, { method: "DELETE" }).catch(() => {});
     window.location.href = "/";
   };
+
+  const requestKick = (player: { id: string; name: string; avatar: string }) => {
+    if (!snap) return;
+    if (snap.status === "playing") {
+      showBubble(player.id, "游戏进行中，不能请人出去哦~");
+      return;
+    }
+    setKickTarget(player);
+  };
+
+  const confirmKick = async () => {
+    if (!kickTarget) return;
+    const target = kickTarget;
+    setKickTarget(null);
+    const res = await send({ type: "kick_player", targetId: target.id }, { silent: true });
+    if (!res.ok) {
+      if (res.code === "GAME_IN_PROGRESS") {
+        showBubble(target.id, res.error || "游戏进行中，不能请人出去哦~");
+      } else {
+        setNotice(res.error || "请人出去失败");
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!kickTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKickTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [kickTarget]);
 
   if (!snap) {
     return <main className="mx-auto max-w-2xl px-4 py-16 text-center panel-cute p-10">
@@ -265,7 +345,10 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
             </div>
             <div className="player-grid grid grid-cols-2 gap-3 sm:grid-cols-4">
               {snap.players.map((p) => (
-                <div key={p.id} className={`player-card rounded-3xl border-2 p-3 text-center ${p.id === snap.currentTurnPlayerId ? "border-sakura bg-sakura-soft/70" : "border-white bg-cream"}`}>
+                <div key={p.id} className={`player-card relative rounded-3xl border-2 p-3 text-center ${p.id === snap.currentTurnPlayerId ? "border-sakura bg-sakura-soft/70" : "border-white bg-cream"}`}>
+                  {bubble?.playerId === p.id && (
+                    <div role="status" aria-live="polite" className="kick-bubble">{bubble.text}</div>
+                  )}
                   <div className="player-avatar text-2xl">{p.avatar}</div>
                   <div className="player-name mt-1 truncate text-xs font-black">
                     {p.name} {p.isHost && <Crown size={12} className="inline text-lemon" />}
@@ -279,7 +362,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
                   </div>
                   {isHost && p.id !== snap.myId && (
                     <button className="player-kick mt-2 text-[11px] font-bold text-ink-soft hover:text-sakura"
-                      onClick={() => void send({ type: "kick_player", targetId: p.id })}>
+                      onClick={() => requestKick({ id: p.id, name: p.name, avatar: p.avatar })}>
                       <UserX size={12} className="inline" /> 请出去
                     </button>
                   )}
@@ -359,6 +442,27 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
           </form>
         </aside>
       </div>
+
+      {kickTarget && (
+        <div className="modal-mask" role="presentation" onClick={() => setKickTarget(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="kick-confirm-title"
+            className="modal-card panel-cute animate-pop" onClick={(e) => e.stopPropagation()}>
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-sakura-soft bg-sakura-soft text-3xl">
+              {kickTarget.avatar}
+            </div>
+            <h3 id="kick-confirm-title" className="mt-3 text-lg font-black">请 {kickTarget.name} 出去？</h3>
+            <p className="mt-2 text-xs font-bold leading-relaxed text-ink-soft">
+              被请出去的小伙伴会回到大厅，并且无法再加入这个房间哦。
+            </p>
+            <div className="mt-5 flex justify-center gap-3">
+              <button className="btn-soft text-xs" autoFocus onClick={() => setKickTarget(null)}>再想想</button>
+              <button className="btn-cute bg-sakura text-xs" onClick={() => void confirmKick()}>
+                <UserX size={14} /> 确认请出去
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pendingWild && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4">

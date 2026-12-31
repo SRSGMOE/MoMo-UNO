@@ -21,6 +21,7 @@ export default function HomePage() {
   const [config, setConfig] = useState<SystemConfig | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [kickedNotice, setKickedNotice] = useState<{ code: string; message: string } | null>(null);
 
   const loadRooms = async () => {
     try {
@@ -44,6 +45,26 @@ export default function HomePage() {
     const timer = setInterval(loadRooms, 8000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem("momo_kicked_notice");
+      if (!raw) return;
+      window.sessionStorage.removeItem("momo_kicked_notice");
+      const data = JSON.parse(raw) as { code?: string; message?: string; at?: number };
+      if (!data.at || Date.now() - data.at > 60_000) return;
+      setKickedNotice({ code: data.code || "", message: data.message || "你已被房主请出房间" });
+    } catch { /* 忽略损坏的提示数据 */ }
+  }, []);
+
+  useEffect(() => {
+    if (!kickedNotice) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKickedNotice(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [kickedNotice]);
 
   const ensureProfile = () => {
     saveProfile(name, avatar);
@@ -194,6 +215,23 @@ export default function HomePage() {
       <footer className="lobby-footer mt-8 text-center text-xs font-semibold text-ink-soft">
         MoMo UNO · 开源 MIT 协议 · 美术与吉祥物为原创设计
       </footer>
+
+      {kickedNotice && (
+        <div className="modal-mask" role="presentation" onClick={() => setKickedNotice(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="kicked-title"
+            className="modal-card panel-cute animate-pop" onClick={(e) => e.stopPropagation()}>
+            <Mascot size={88} mood="surprise" className="mx-auto" />
+            <h3 id="kicked-title" className="mt-2 text-lg font-black">你已被房主请出房间</h3>
+            <p className="mt-2 text-xs font-bold leading-relaxed text-ink-soft">
+              {kickedNotice.code ? `已离开房间 ${kickedNotice.code}，回到大厅啦。` : "已回到大厅啦。"}
+              <br />可以重新开一桌，或者加入其他小伙伴的房间~
+            </p>
+            <button className="btn-cute mt-5 w-full bg-sakura" autoFocus onClick={() => setKickedNotice(null)}>
+              知道啦
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

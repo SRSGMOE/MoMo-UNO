@@ -163,6 +163,9 @@ export class UnoService {
     return this.store.withLock("room:" + key, async () => {
       const room = await this.store.getRoom(key);
       if (!room) throw new ServiceError("房间不存在", "ROOM_NOT_FOUND", 404);
+      if (clientId && room.kickedIds.includes(clientId)) {
+        throw new ServiceError("你已被房主请出该房间", "KICKED", 403);
+      }
       const res = applyTimeout(room, config, Date.now());
       if (res.room.version !== room.version) await this.store.saveRoom(res.room);
       return buildRoomSnapshot(res.room, clientId, config, stickers);
@@ -245,7 +248,10 @@ export class UnoService {
         }
         case "kick_player": {
           const res = kickPlayer(current, config, clientId, action.targetId, now);
-          if (res.error) throw new ServiceError(res.error, "FORBIDDEN", 403);
+          if (res.error) {
+            const code = res.code ?? "FORBIDDEN";
+            throw new ServiceError(res.error, code, code === "GAME_IN_PROGRESS" ? 409 : 403);
+          }
           current = res.room; events = res.events;
           break;
         }

@@ -24,6 +24,17 @@ export function saveProfile(name: string, avatar: string) {
   window.localStorage.setItem("momo_avatar", avatar);
 }
 
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
 export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -34,7 +45,9 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
+  if (!res.ok) {
+    throw new ApiError(data.error || `请求失败 (${res.status})`, data.code || "UNKNOWN", res.status);
+  }
   return data as T;
 }
 

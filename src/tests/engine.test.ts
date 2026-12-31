@@ -65,20 +65,22 @@ describe("规则引擎", () => {
     expect(res.room.currentTurnIndex).toBe(0);
   });
 
-  it("踢出当前回合之前的玩家时不会错位当前回合玩家", () => {
-    const room = makeRoom();
-    room.currentTurnIndex = 3; // D 的回合
-    const res = kickPlayer(room, DEFAULT_CONFIG, "p1", "p2", NOW); // 踢掉 B
-    expect(res.error).toBeUndefined();
-    expect(res.room.players.map((p) => p.id)).toEqual(["p1", "p3", "p4"]);
-    expect(res.room.players[res.room.currentTurnIndex].id).toBe("p4");
+  it("游戏进行中不能请人出去，返回 GAME_IN_PROGRESS 且房间不变", () => {
+    const room = makeRoom(); // 默认 status = playing
+    const res = kickPlayer(room, DEFAULT_CONFIG, "p1", "p2", NOW);
+    expect(res.error).toContain("游戏进行中");
+    expect(res.code).toBe("GAME_IN_PROGRESS");
+    expect(res.room.players.map((p) => p.id)).toEqual(["p1", "p2", "p3", "p4"]);
+    expect(res.room.kickedIds).toEqual([]);
   });
 
-  it("踢出当前回合玩家时推进到下一位且不越界", () => {
-    const room = makeRoom();
-    room.currentTurnIndex = 3;
-    const res = kickPlayer(room, DEFAULT_CONFIG, "p1", "p4", NOW);
-    expect(res.room.players[res.room.currentTurnIndex].id).toBe("p1");
+  it("等待期间房主可以请人出去并加入黑名单", () => {
+    const room = makeRoom({ status: "waiting" });
+    const res = kickPlayer(room, DEFAULT_CONFIG, "p1", "p2", NOW);
+    expect(res.error).toBeUndefined();
+    expect(res.room.players.map((p) => p.id)).toEqual(["p1", "p3", "p4"]);
+    expect(res.room.kickedIds).toContain("p2");
+    expect(res.events.some((e) => e.type === "kick" && e.playerId === "p2")).toBe(true);
   });
 
   it("摸牌即结束回合", () => {

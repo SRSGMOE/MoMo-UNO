@@ -23,7 +23,7 @@
 | 实时 | `ws` on Vercel Functions (Fluid compute) + Redis Pub/Sub |
 | 状态 | Upstash Redis（房间、用户、表情包、配置、审计、分布式锁） |
 | 规则 | 纯 TypeScript 引擎（`src/lib/engine.ts`），无副作用可单测 |
-| 测试 | Vitest（44 个用例覆盖规则、审判、计时、权限、环境变量兼容与冲突） |
+| 测试 | Vitest（45 个用例覆盖规则、审判、计时、权限、环境变量兼容与冲突） |
 
 > 本实现将用户/表情包/配置/审计统一存于 Upstash Redis，以减少部署依赖；极低并发下比额外引入 Postgres 更经济。如需要长期分析，可自行导出 JSON 到数据仓库。
 
@@ -39,7 +39,7 @@ npm run dev
 打开 `http://localhost:3000`。本地 `next dev` 无法升级 WebSocket，前端会自动降级为 2 秒轮询，功能完整可用；如需验证 WS，使用 `npm run dev:vercel`（需安装 Vercel CLI 并登录）。
 
 ```bash
-npm test        # 运行 44 个自动化测试
+npm test        # 运行 45 个自动化测试
 npm run build   # 生产构建
 npx tsc --noEmit
 ```

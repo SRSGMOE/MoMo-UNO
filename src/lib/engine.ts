@@ -400,43 +400,26 @@ export function challengeUno(
 
 export function kickPlayer(
   room: Room,
-  config: SystemConfig,
+  _config: SystemConfig,
   hostId: string,
   targetId: string,
   now: number,
-): { room: Room; events: GameEvent[]; error?: string } {
+): { room: Room; events: GameEvent[]; error?: string; code?: string } {
   if (room.hostId !== hostId) return { room, events: [], error: "只有房主可以请人出去" };
   if (hostId === targetId) return { room, events: [], error: "不能踢出自己" };
+  if (room.status === "playing") {
+    return { room, events: [], error: "游戏进行中，不能请人出去哦~", code: "GAME_IN_PROGRESS" };
+  }
   const target = room.players.find((p) => p.id === targetId);
   if (!target) return { room, events: [], error: "该玩家不在房间内" };
 
   const next = clone(room);
   const events: GameEvent[] = [];
-  const targetIdx = next.players.findIndex((p) => p.id === targetId);
   next.players = next.players.filter((p) => p.id !== targetId);
   if (!next.kickedIds.includes(targetId)) next.kickedIds.push(targetId);
-  if (targetIdx < next.currentTurnIndex) {
-    next.currentTurnIndex -= 1;
-  } else if (targetIdx === next.currentTurnIndex && next.currentTurnIndex >= next.players.length) {
-    next.currentTurnIndex = 0;
-  }
   next.players.forEach((p, i) => { p.seat = i; });
-  pushEvent(events, "kick", `${target.name} 已被房主请出房间`, targetId, now);
-
   if (next.unoWindow?.playerId === targetId) next.unoWindow = null;
-  if (next.status === "playing") {
-    if (next.players.length < ROOM_CAPACITY[next.type].min) {
-      next.phase = "finished";
-      next.status = "finished";
-      next.turnDeadlineMs = null;
-      pushEvent(events, "finish", "人数不足，牌局结束", undefined, now);
-    } else {
-      if (next.currentTurnIndex >= next.players.length) {
-        next.currentTurnIndex = 0;
-      }
-      setTurnDeadline(next, config, now);
-    }
-  }
+  pushEvent(events, "kick", `${target.name} 已被房主请出房间`, targetId, now);
   next.version += 1;
   next.lastActivityAt = now;
   return { room: next, events };
