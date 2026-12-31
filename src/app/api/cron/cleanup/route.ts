@@ -1,0 +1,31 @@
+import { NextResponse } from "next/server";
+import { applyTimeout } from "@/lib/engine";
+import { getStore } from "@/lib/store";
+
+export async function GET(req: Request) {
+  const secret = process.env.CRON_SECRET;
+  if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const store = getStore();
+  const config = await store.getConfig();
+  const rooms = await store.listRooms();
+  const now = Date.now();
+  let expired = 0;
+  let settled = 0;
+
+  for (const room of rooms) {
+    if (now - room.lastActivityAt > 6 * 3600_000) {
+      await store.deleteRoom(room.code);
+      expired++;
+      continue;
+    }
+    const res = applyTimeout(room, config, now);
+    if (res.room.version !== room.version) {
+      await store.saveRoom(res.room);
+      await store.publish("room:" + room.code, { version: res.room.version, events: res.events });
+      settled++;
+    }
+  }
+  return NextResponse.json({ ok: true, checked: rooms.length, expired, settled, serverNow: now });
+}
