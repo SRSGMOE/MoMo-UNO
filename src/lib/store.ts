@@ -1,6 +1,6 @@
 import { DEFAULT_CONFIG, normalizeConfig } from "./config";
 import { defaultAdmin, defaultStickers } from "./default-data";
-import type { AuditLog, Room, Sticker, SystemConfig, User } from "./types";
+import type { AuditLog, EmailVerification, Room, Sticker, SystemConfig, User } from "./types";
 import { hashPassword } from "./auth";
 import { getAdminPassword, getRedisCredentials } from "./env";
 import { UpstashStore } from "./upstash-store";
@@ -24,6 +24,10 @@ export interface DataStore {
   saveUser(user: User): Promise<void>;
   deleteUser(id: string): Promise<void>;
 
+  getEmailCode(key: string): Promise<EmailVerification | null>;
+  saveEmailCode(key: string, record: EmailVerification): Promise<void>;
+  deleteEmailCode(key: string): Promise<void>;
+
   listAudit(limit?: number): Promise<AuditLog[]>;
   appendAudit(log: AuditLog): Promise<void>;
 
@@ -38,6 +42,7 @@ export class MemoryStore implements DataStore {
   private config: SystemConfig = { ...DEFAULT_CONFIG };
   private stickers = new Map<string, Sticker>();
   private users = new Map<string, User>();
+  private emailCodes = new Map<string, EmailVerification>();
   private audit: AuditLog[] = [];
   private subscribers = new Map<string, Set<(payload: unknown) => void>>();
   private roomSubscribers = new Set<(code: string, payload: unknown) => void>();
@@ -70,6 +75,20 @@ export class MemoryStore implements DataStore {
   async listUsers() { return [...this.users.values()]; }
   async saveUser(user: User) { this.users.set(user.id, structuredClone(user)); }
   async deleteUser(id: string) { this.users.delete(id); }
+
+  async getEmailCode(key: string) {
+    const record = this.emailCodes.get(key);
+    if (!record) return null;
+    if (record.expiresAt <= Date.now()) {
+      this.emailCodes.delete(key);
+      return null;
+    }
+    return structuredClone(record);
+  }
+  async saveEmailCode(key: string, record: EmailVerification) {
+    this.emailCodes.set(key, structuredClone(record));
+  }
+  async deleteEmailCode(key: string) { this.emailCodes.delete(key); }
 
   async listAudit(limit = 100) { return this.audit.slice(0, limit); }
   async appendAudit(log: AuditLog) { this.audit.unshift(log); this.audit = this.audit.slice(0, 500); }

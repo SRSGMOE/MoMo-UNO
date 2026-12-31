@@ -49,6 +49,7 @@ export function makeRoom(opts: {
     turnDeadlineMs: opts.status === "waiting" ? null : now + config.normalTurnSeconds * 1000,
     turnDurationSec: config.normalTurnSeconds,
     unoWindow: null,
+    roulette: null,
     chat: [],
     kickedIds: [],
     mutedIds: [],

@@ -23,6 +23,10 @@ export async function GET(req: Request) {
     }
     const res = applyTimeout(room, config, now);
     if (res.room.version !== room.version) {
+      if (res.events.length > 0) {
+        const stamped = res.events.map((e) => ({ ...e, id: e.id ?? crypto.randomUUID() }));
+        res.room.recentEvents = [...(res.room.recentEvents ?? []), ...stamped].slice(-40);
+      }
       await store.saveRoom(res.room);
       await store.publish("room:" + room.code, { version: res.room.version, events: res.events });
       settled++;

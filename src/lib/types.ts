@@ -1,8 +1,10 @@
+import type { RouletteOutcome } from "./roulette";
+
 export type CardColor = "red" | "yellow" | "blue" | "green" | "wild";
 
 export type CardValue =
   | "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
-  | "skip" | "reverse" | "draw2" | "wild" | "wild4";
+  | "skip" | "reverse" | "draw2" | "roulette" | "wild" | "wild4";
 
 export interface Card {
   id: string;
@@ -50,6 +52,25 @@ export interface UnoWindow {
   resolved: boolean;
 }
 
+/** 俄罗斯转盘（命运转盘）：打出转盘牌后由下一位玩家开启 */
+export interface RouletteState {
+  /** 被触发转动转盘的玩家（打出转盘牌后的下一位） */
+  playerId: string;
+  openedAt: number;
+  /** 玩家点击「开始」的截止时间；超时由服务端自动开转 */
+  readyDeadlineMs: number;
+  /** 服务端已确定的结果；null 表示仍在等待玩家点击开始 */
+  result: RouletteOutcome | null;
+  startedAt: number | null;
+  /** 指针停下并结算惩罚的时间点（startedAt + 3 秒） */
+  resolveAt: number | null;
+  /** 是否已结算（罚摸已执行、回合计时已恢复） */
+  settled: boolean;
+  settledAt: number | null;
+  /** 是否因玩家超时未点击而由服务端自动开转 */
+  auto?: boolean;
+}
+
 export interface Room {
   code: string;
   type: RoomType;
@@ -69,7 +90,11 @@ export interface Room {
   /** 当前回合允许的出牌秒数（10 或 5） */
   turnDurationSec: number;
   unoWindow: UnoWindow | null;
+  /** 命运转盘状态；null 表示当前没有转盘 */
+  roulette?: RouletteState | null;
   chat: ChatMessage[];
+  /** 最近若干条结构化牌桌事件（旧房间数据可能缺省，快照构建时按空数组处理） */
+  recentEvents?: GameEvent[];
   kickedIds: string[];
   mutedIds: string[];
   createdAt: number;
@@ -102,9 +127,11 @@ export interface User {
   username: string;
   nickname: string;
   avatar: string;
+  /** 注册账号绑定的邮箱（无需验证码） */
+  email?: string;
   role: UserRole;
   status: UserStatus;
-  /** 仅管理员账号使用，绝不下发到前端 */
+  /** 仅管理员/注册账号使用，绝不下发到前端 */
   passwordHash?: string;
   note: string;
   banReason?: string;
@@ -112,9 +139,22 @@ export interface User {
   updatedAt: number;
 }
 
+/** 可安全下发到前端的用户信息（不含密码哈希） */
+export type PublicUser = Omit<User, "passwordHash">;
+
 export interface SystemConfig {
   /** 最多同时在线桌数，管理员可设 1~100 */
   maxTables: number;
+  /** 是否开放玩家注册 */
+  allowRegistration: boolean;
+  /** 注册时是否必须完成邮箱验证码校验 */
+  emailVerifyRegister: boolean;
+  /** 是否开放邮箱找回密码 */
+  emailVerifyReset: boolean;
+  /** 邮箱验证码有效期（秒） */
+  emailCodeTtlSeconds: number;
+  /** 同一邮箱/账号两次发送验证码的最小间隔（秒） */
+  emailCodeCooldownSeconds: number;
   normalTurnSeconds: number;
   restrictedTurnSeconds: number;
   unoWindowSeconds: number;
@@ -127,6 +167,19 @@ export interface SystemConfig {
   wsIdleTimeoutMs: number;
   allowNewRooms: boolean;
   announcement: string;
+}
+
+export type EmailCodePurpose = "register" | "reset";
+
+/** 邮箱验证码记录（按用途 + 目标存储，带有效期与尝试次数） */
+export interface EmailVerification {
+  code: string;
+  purpose: EmailCodePurpose;
+  target: string;
+  createdAt: number;
+  expiresAt: number;
+  attempts: number;
+  lastSentAt: number;
 }
 
 export interface AuditLog {
@@ -157,10 +210,16 @@ export interface RoomSnapshot {
   turnDeadlineMs: number | null;
   turnDurationSec: number;
   topCard: Card | null;
+  /** 弃牌堆张数（含顶牌），用于按数量渲染叠牌式弃牌堆 */
+  discardCount: number;
   pendingColor: CardColor | null;
   direction: 1 | -1;
   unoWindow: UnoWindow | null;
+  /** 命运转盘状态；null 表示当前没有转盘 */
+  roulette: RouletteState | null;
   chat: ChatMessage[];
+  /** 最近若干条结构化牌桌事件，用于客户端播放出牌 / 功能牌 / 回合动画 */
+  recentEvents: GameEvent[];
   tableStartedAt: number | null;
   tableDurationMs: number;
   version: number;
@@ -179,6 +238,8 @@ export type GameAction =
   | { type: "draw_card" }
   | { type: "call_uno" }
   | { type: "challenge_uno"; targetId: string }
+  | { type: "spin_roulette" }
+  | { type: "dismiss_roulette" }
   | { type: "chat"; content: string }
   | { type: "send_sticker"; stickerId: string }
   | { type: "kick_player"; targetId: string }
@@ -196,8 +257,22 @@ export interface ActionResult {
 }
 
 export interface GameEvent {
+  /** 服务端落库时补充的唯一 ID，客户端据此去重并驱动牌桌动画 */
+  id?: string;
   type: string;
   message: string;
   playerId?: string;
   createdAt: number;
+  /** 出牌事件附带的卡牌 */
+  card?: Card;
+  /** 万能牌指定的颜色 */
+  chosenColor?: CardColor;
+  /** 受影响玩家（被跳过 / 被加牌 / 被审判者） */
+  targetId?: string;
+  /** 摸牌张数 / 获胜加分 */
+  amount?: number;
+  /** 反转后的方向 */
+  direction?: 1 | -1;
+  /** 俄罗斯转盘结果 */
+  outcome?: RouletteOutcome;
 }

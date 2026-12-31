@@ -1,16 +1,17 @@
 import crypto from "crypto";
 import { ROOM_CAPACITY, normalizeConfig } from "./config";
-import { AVATARS } from "./default-data";
-import { hashPassword, verifyPassword, verifyTotp, createSessionToken } from "./auth";
+import { AVATARS, randomAvatar, randomEnglishNickname } from "./default-data";
+import { hashPassword, sanitizeUser, verifyPassword, verifyTotp, createSessionToken } from "./auth";
 import { getAdminTotpSecret, getSessionSecret } from "./env";
 import {
   advanceTurn, applyTimeout, buildRoomSnapshot, callUno, challengeUno,
-  drawCard, kickPlayer, playCard, startGame as engineStartGame,
+  dismissRoulette, drawCard, kickPlayer, playCard, spinRoulette, startGame as engineStartGame,
 } from "./engine";
 import { getStore, type DataStore } from "./store";
+import { getMailStatus, sendMail } from "./mailer";
 import type {
-  ActionResult, AuditLog, GameAction, GameEvent, PersonalSnapshot, Room,
-  RoomSnapshot, RoomType, Sticker, SystemConfig, User,
+  ActionResult, AuditLog, EmailCodePurpose, EmailVerification, GameAction, GameEvent,
+  PersonalSnapshot, PublicUser, Room, RoomSnapshot, RoomType, Sticker, SystemConfig, User,
 } from "./types";
 
 export class ServiceError extends Error {
@@ -39,6 +40,10 @@ function sanitizeText(text: string): string {
     if (clean.includes(word)) throw new ServiceError("发言包含不友好词语，请修改后再发", "SENSITIVE_WORD");
   }
   return clean;
+}
+
+function isValidEmail(email: string): boolean {
+  return email.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
 export class UnoService {
@@ -71,6 +76,260 @@ export class UnoService {
     };
     await this.store.saveUser(user);
     return user;
+  }
+
+  // ==================== 玩家账号（注册 / 登录 / 资料） ====================
+
+  async register(input: {
+    username: string;
+    password: string;
+    confirmPassword: string;
+    email: string;
+    nickname?: string;
+    avatar?: string;
+    emailCode?: string;
+  }): Promise<PublicUser> {
+    const config = await this.store.getConfig();
+    if (!config.allowRegistration) {
+      throw new ServiceError("尚未开放注册，请稍后再来", "REGISTRATION_CLOSED", 403);
+    }
+    const username = String(input.username ?? "").trim();
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
+      throw new ServiceError("账号需为 3~20 位字母、数字或下划线", "INVALID_USERNAME");
+    }
+    if (username.toLowerCase() === "admin") {
+      throw new ServiceError("该账号为系统保留账号，请更换", "USERNAME_RESERVED");
+    }
+    const password = String(input.password ?? "");
+    if (password.length < 6 || password.length > 64) {
+      throw new ServiceError("密码长度需为 6~64 位", "INVALID_PASSWORD");
+    }
+    if (password !== String(input.confirmPassword ?? "")) {
+      throw new ServiceError("两次输入的密码不一致", "PASSWORD_MISMATCH");
+    }
+    const email = String(input.email ?? "").trim();
+    if (!isValidEmail(email)) {
+      throw new ServiceError("请输入有效的邮箱地址", "INVALID_EMAIL");
+    }
+    let avatar = randomAvatar();
+    if (input.avatar !== undefined && input.avatar !== null && input.avatar !== "") {
+      if (!AVATARS.includes(input.avatar)) throw new ServiceError("请选择系统提供的头像", "INVALID_AVATAR");
+      avatar = input.avatar;
+    }
+    const rawNickname = String(input.nickname ?? "").trim();
+    const nickname = rawNickname ? sanitizeText(rawNickname).slice(0, 16) : randomEnglishNickname();
+    if (!nickname) throw new ServiceError("昵称不能为空", "INVALID_NICKNAME");
+
+    return this.store.withLock("register_user", async () => {
+      const duplicate = await this.store.findUserByUsername(username);
+      if (duplicate) throw new ServiceError("该账号已被注册", "USERNAME_TAKEN", 409);
+      const users = await this.store.listUsers();
+      if (users.some((u) => (u.email ?? "").trim().toLowerCase() === email.toLowerCase())) {
+        throw new ServiceError("该邮箱已被注册，请更换邮箱或直接登录", "EMAIL_TAKEN", 409);
+      }
+      if (config.emailVerifyRegister) {
+        await this.verifyEmailCode("register", email.toLowerCase(), String(input.emailCode ?? ""), true);
+      }
+      const now = Date.now();
+      const user: User = {
+        id: "u_" + nowId().slice(0, 12),
+        username,
+        nickname,
+        avatar,
+        email,
+        role: "player",
+        status: "active",
+        passwordHash: hashPassword(password),
+        note: "注册玩家",
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.store.saveUser(user);
+      return sanitizeUser(user);
+    });
+  }
+
+  /** 发送邮箱验证码（注册 / 找回密码），受后台邮箱验证配置与发送冷却约束 */
+  async sendEmailCode(input: {
+    purpose: EmailCodePurpose;
+    email?: string;
+    username?: string;
+  }): Promise<{ ok: true; expiresInSeconds: number; cooldownSeconds: number; debugCode?: string }> {
+    const config = await this.store.getConfig();
+    const email = String(input.email ?? "").trim();
+    if (!isValidEmail(email)) throw new ServiceError("请输入有效的邮箱地址", "INVALID_EMAIL");
+
+    if (input.purpose === "register") {
+      if (!config.allowRegistration) throw new ServiceError("尚未开放注册，请稍后再来", "REGISTRATION_CLOSED", 403);
+      if (!config.emailVerifyRegister) throw new ServiceError("当前注册无需邮箱验证", "EMAIL_VERIFY_DISABLED");
+      const users = await this.store.listUsers();
+      if (users.some((u) => (u.email ?? "").trim().toLowerCase() === email.toLowerCase())) {
+        throw new ServiceError("该邮箱已被注册，请更换邮箱或直接登录", "EMAIL_TAKEN", 409);
+      }
+      return this.issueEmailCode("register", email.toLowerCase(), email, config);
+    }
+
+    if (input.purpose === "reset") {
+      if (!config.emailVerifyReset) throw new ServiceError("找回密码暂未开放，请联系管理员", "RESET_DISABLED", 403);
+      const username = String(input.username ?? "").trim();
+      const user = username ? await this.store.findUserByUsername(username) : null;
+      if (!user || user.role !== "player" || user.status !== "active" || !user.email
+        || user.email.trim().toLowerCase() !== email.toLowerCase()) {
+        throw new ServiceError("账号与邮箱不匹配，请检查后重试", "ACCOUNT_EMAIL_MISMATCH");
+      }
+      return this.issueEmailCode("reset", user.id, user.email, config);
+    }
+
+    throw new ServiceError("验证码用途无效", "INVALID_PURPOSE");
+  }
+
+  private async issueEmailCode(
+    purpose: EmailCodePurpose,
+    target: string,
+    email: string,
+    config: SystemConfig,
+  ): Promise<{ ok: true; expiresInSeconds: number; cooldownSeconds: number; debugCode?: string }> {
+    const key = `${purpose}:${target}`;
+    const now = Date.now();
+    const existing = await this.store.getEmailCode(key);
+    const cooldownMs = config.emailCodeCooldownSeconds * 1000;
+    if (existing && now - existing.lastSentAt < cooldownMs) {
+      const waitSeconds = Math.ceil((cooldownMs - (now - existing.lastSentAt)) / 1000);
+      throw new ServiceError(`验证码发送太频繁，请 ${waitSeconds} 秒后再试`, "EMAIL_COOLDOWN", 429);
+    }
+    const mail = getMailStatus();
+    if (!mail.configured && process.env.NODE_ENV === "production") {
+      throw new ServiceError("邮件服务尚未配置，请联系管理员", "MAIL_NOT_CONFIGURED", 503);
+    }
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = now + config.emailCodeTtlSeconds * 1000;
+    const minutes = Math.max(1, Math.round(config.emailCodeTtlSeconds / 60));
+    const subject = purpose === "register" ? "MoMo UNO 注册验证码" : "MoMo UNO 找回密码验证码";
+    const text = `你的验证码是 ${code}，${minutes} 分钟内有效。如非本人操作，请忽略本邮件。`;
+    try {
+      await sendMail({ to: email, subject, text });
+    } catch (error) {
+      console.error("[momo-uno] send verification mail failed:", error);
+      throw new ServiceError("验证邮件发送失败，请稍后再试或联系管理员", "MAIL_SEND_FAILED", 502);
+    }
+    const record: EmailVerification = {
+      code, purpose, target, createdAt: now, expiresAt, attempts: 0, lastSentAt: now,
+    };
+    await this.store.saveEmailCode(key, record);
+    return {
+      ok: true,
+      expiresInSeconds: config.emailCodeTtlSeconds,
+      cooldownSeconds: config.emailCodeCooldownSeconds,
+      ...(mail.configured ? {} : { debugCode: code }),
+    };
+  }
+
+  private async verifyEmailCode(
+    purpose: EmailCodePurpose,
+    target: string,
+    code: string,
+    consume: boolean,
+  ): Promise<EmailVerification> {
+    const key = `${purpose}:${target}`;
+    const record = await this.store.getEmailCode(key);
+    if (!record) throw new ServiceError("请先获取邮箱验证码", "EMAIL_CODE_REQUIRED");
+    if (record.expiresAt <= Date.now()) {
+      await this.store.deleteEmailCode(key);
+      throw new ServiceError("邮箱验证码已过期，请重新获取", "EMAIL_CODE_EXPIRED");
+    }
+    if (record.attempts >= 5) {
+      await this.store.deleteEmailCode(key);
+      throw new ServiceError("验证码错误次数过多，请重新获取", "EMAIL_CODE_LOCKED", 429);
+    }
+    if (String(code ?? "").trim() !== record.code) {
+      record.attempts += 1;
+      await this.store.saveEmailCode(key, record);
+      throw new ServiceError("邮箱验证码不正确", "EMAIL_CODE_INVALID");
+    }
+    if (consume) await this.store.deleteEmailCode(key);
+    return record;
+  }
+
+  /** 通过绑定邮箱验证码重置密码 */
+  async resetPassword(input: {
+    username: string;
+    email: string;
+    code: string;
+    password: string;
+    confirmPassword: string;
+  }): Promise<void> {
+    const config = await this.store.getConfig();
+    if (!config.emailVerifyReset) {
+      throw new ServiceError("找回密码暂未开放，请联系管理员", "RESET_DISABLED", 403);
+    }
+    const password = String(input.password ?? "");
+    if (password.length < 6 || password.length > 64) {
+      throw new ServiceError("密码长度需为 6~64 位", "INVALID_PASSWORD");
+    }
+    if (password !== String(input.confirmPassword ?? "")) {
+      throw new ServiceError("两次输入的密码不一致", "PASSWORD_MISMATCH");
+    }
+    return this.store.withLock("reset_password", async () => {
+      const username = String(input.username ?? "").trim();
+      const email = String(input.email ?? "").trim().toLowerCase();
+      const user = username ? await this.store.findUserByUsername(username) : null;
+      if (!user || user.role !== "player" || user.status !== "active" || !user.email
+        || user.email.trim().toLowerCase() !== email) {
+        throw new ServiceError("账号与邮箱不匹配，请检查后重试", "ACCOUNT_EMAIL_MISMATCH");
+      }
+      await this.verifyEmailCode("reset", user.id, String(input.code ?? ""), false);
+      user.passwordHash = hashPassword(password);
+      user.updatedAt = Date.now();
+      await this.store.saveUser(user);
+      await this.store.deleteEmailCode(`reset:${user.id}`);
+    });
+  }
+
+  async playerLogin(username: string, password: string): Promise<PublicUser> {
+    const user = await this.store.findUserByUsername(String(username ?? "").trim());
+    if (!user || user.role !== "player" || !user.passwordHash || !verifyPassword(String(password ?? ""), user.passwordHash)) {
+      throw new ServiceError("账号或密码错误", "AUTH_FAILED", 401);
+    }
+    if (user.status === "banned") {
+      throw new ServiceError(`账号已被封禁：${user.banReason || "请联系管理员"}`, "USER_BANNED", 403);
+    }
+    return sanitizeUser(user);
+  }
+
+  async getPlayerProfile(userId: string): Promise<PublicUser | null> {
+    const user = await this.store.getUser(userId);
+    if (!user || user.role !== "player" || user.status !== "active") return null;
+    return sanitizeUser(user);
+  }
+
+  async updatePlayerProfile(userId: string, input: { nickname?: string; avatar?: string }): Promise<PublicUser> {
+    const existing = await this.store.getUser(userId);
+    if (!existing || existing.role !== "player") throw new ServiceError("请先登录", "UNAUTHORIZED", 401);
+    if (existing.status === "banned") {
+      throw new ServiceError(`账号已被封禁：${existing.banReason || "请联系管理员"}`, "USER_BANNED", 403);
+    }
+    const next: User = { ...existing };
+    if (input.nickname !== undefined) {
+      const nickname = sanitizeText(String(input.nickname)).slice(0, 16);
+      if (!nickname) throw new ServiceError("昵称不能为空", "INVALID_NICKNAME");
+      next.nickname = nickname;
+    }
+    if (input.avatar !== undefined) {
+      if (!AVATARS.includes(input.avatar)) throw new ServiceError("请选择系统提供的头像", "INVALID_AVATAR");
+      next.avatar = input.avatar;
+    }
+    next.updatedAt = Date.now();
+    await this.store.saveUser(next);
+    return sanitizeUser(next);
+  }
+
+  /** 大厅状态栏：当前在线桌数与在线人数 */
+  async getPublicStats(): Promise<{ onlineTables: number; onlinePlayers: number }> {
+    const rooms = activeRooms(await this.store.listRooms());
+    return {
+      onlineTables: rooms.length,
+      onlinePlayers: rooms.reduce((acc, r) => acc + r.players.length, 0),
+    };
   }
 
   async listOpenRooms(): Promise<RoomSnapshot[]> {
@@ -115,7 +374,7 @@ export class UnoService {
           hand: [], unoCalledAt: null, restrictedTurns: 0, score: 0, lastSeen: now,
         }],
         deck: [], discard: [], currentTurnIndex: 0, direction: 1, pendingColor: null,
-        turnDeadlineMs: null, turnDurationSec: config.normalTurnSeconds, unoWindow: null,
+        turnDeadlineMs: null, turnDurationSec: config.normalTurnSeconds, unoWindow: null, roulette: null,
         chat: [], kickedIds: [], mutedIds: [],
         createdAt: now, tableStartedAt: null,
         tableDurationMs: (input.type === "party" ? config.partyTableMinutes : config.defaultTableMinutes) * 60_000,
@@ -139,6 +398,7 @@ export class UnoService {
         // 已在房内的玩家（如从大厅带密码进入后跳转牌桌）无需重复校验密码
         existing.lastSeen = Date.now();
         existing.name = user.nickname;
+        existing.avatar = user.avatar;
       } else {
         if (room.passwordHash && !verifyPassword(password ?? "", room.passwordHash)) {
           throw new ServiceError("房间密码不正确", "WRONG_PASSWORD", 403);
@@ -167,7 +427,13 @@ export class UnoService {
         throw new ServiceError("你已被房主请出该房间", "KICKED", 403);
       }
       const res = applyTimeout(room, config, Date.now());
-      if (res.room.version !== room.version) await this.store.saveRoom(res.room);
+      if (res.room.version !== room.version) {
+        if (res.events.length > 0) {
+          const stamped = res.events.map((e) => ({ ...e, id: e.id ?? nowId() }));
+          res.room.recentEvents = [...(res.room.recentEvents ?? []), ...stamped].slice(-40);
+        }
+        await this.store.saveRoom(res.room);
+      }
       return buildRoomSnapshot(res.room, clientId, config, stickers);
     });
   }
@@ -185,11 +451,21 @@ export class UnoService {
       const timed = applyTimeout(room, config, now);
       let current = timed.room;
       let events: GameEvent[] = timed.events;
+      /** 给事件打上唯一 ID 并追加到房间事件流（供客户端去重与播放牌桌动画） */
+      const recordEvents = (list: GameEvent[]): GameEvent[] => {
+        if (list.length === 0) return list;
+        const stamped = list.map((e) => (e.id ? e : { ...e, id: nowId() }));
+        current.recentEvents = [...(current.recentEvents ?? []), ...stamped].slice(-40);
+        return stamped;
+      };
 
       switch (action.type) {
         case "heartbeat": {
           me.lastSeen = now;
-          if (timed.room.version !== room.version) await this.store.saveRoom(current);
+          if (timed.room.version !== room.version) {
+            events = recordEvents(events);
+            await this.store.saveRoom(current);
+          }
           return { ok: true, version: current.version, events };
         }
         case "chat": {
@@ -246,6 +522,18 @@ export class UnoService {
           current = res.room; events = res.events;
           break;
         }
+        case "spin_roulette": {
+          const res = spinRoulette(current, config, clientId, now);
+          if (res.error) throw new ServiceError(res.error);
+          current = res.room; events = res.events;
+          break;
+        }
+        case "dismiss_roulette": {
+          const res = dismissRoulette(current, clientId, now);
+          if (res.error) throw new ServiceError(res.error);
+          current = res.room; events = res.events;
+          break;
+        }
         case "kick_player": {
           const res = kickPlayer(current, config, clientId, action.targetId, now);
           if (res.error) {
@@ -286,6 +574,7 @@ export class UnoService {
           break;
         }
       }
+      events = recordEvents(events);
       current.lastActivityAt = now;
       await this.store.saveRoom(current);
       await this.store.publish("room:" + key, { version: current.version, events });
@@ -306,11 +595,13 @@ export class UnoService {
       if (targetIdx < room.currentTurnIndex) room.currentTurnIndex -= 1;
       else if (targetIdx === room.currentTurnIndex && room.currentTurnIndex >= room.players.length) room.currentTurnIndex = 0;
       if (room.unoWindow?.playerId === clientId) room.unoWindow = null;
+      if (room.roulette?.playerId === clientId) room.roulette = null;
       if (room.hostId === clientId) room.hostId = room.players[0]?.id ?? "";
       if (room.players.length < ROOM_CAPACITY[room.type].min && room.status === "playing") {
         room.status = "finished";
         room.phase = "finished";
         room.turnDeadlineMs = null;
+        room.roulette = null;
       } else if (room.status === "playing") {
         advanceTurn(room, config, Date.now(), 0);
       }
@@ -408,7 +699,7 @@ export class UnoService {
   }
 
   async adminSaveUser(input: {
-    id?: string; username?: string; nickname?: string; avatar?: string;
+    id?: string; username?: string; nickname?: string; avatar?: string; email?: string;
     role?: "player" | "admin"; status?: "active" | "banned"; note?: string;
     banReason?: string; password?: string;
   }, adminName: string): Promise<Omit<User, "passwordHash">> {
@@ -427,6 +718,7 @@ export class UnoService {
       username,
       nickname: String(input.nickname ?? existing?.nickname ?? username).trim().slice(0, 16) || username,
       avatar: input.avatar && AVATARS.includes(input.avatar) ? input.avatar : existing?.avatar ?? "🌸",
+      email: input.email !== undefined ? String(input.email).trim().slice(0, 120) || undefined : existing?.email,
       role: input.role ?? existing?.role ?? "player",
       status: input.status ?? existing?.status ?? "active",
       passwordHash: input.password ? hashPassword(input.password) : existing?.passwordHash,
@@ -451,7 +743,10 @@ export class UnoService {
     const current = await this.store.getConfig();
     const next = normalizeConfig({ ...current, ...input });
     await this.store.saveConfig(next);
-    await this.audit(adminName, "update_config", "system", `最大桌数=${next.maxTables}, 出牌=${next.normalTurnSeconds}s/${next.restrictedTurnSeconds}s, UNO窗口=${next.unoWindowSeconds}s`);
+    await this.audit(
+      adminName, "update_config", "system",
+      `最大桌数=${next.maxTables}, 出牌=${next.normalTurnSeconds}s/${next.restrictedTurnSeconds}s, UNO窗口=${next.unoWindowSeconds}s, 开放注册=${next.allowRegistration ? "是" : "否"}, 注册邮箱验证=${next.emailVerifyRegister ? "开" : "关"}, 找回密码邮箱验证=${next.emailVerifyReset ? "开" : "关"}`,
+    );
     return next;
   }
 

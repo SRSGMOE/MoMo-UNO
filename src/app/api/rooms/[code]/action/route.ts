@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getClientId, getService, jsonError } from "@/lib/api";
+import { getService, jsonError, resolvePlayerId } from "@/lib/api";
 import type { GameAction } from "@/lib/types";
 
 export async function POST(req: Request, { params }: { params: Promise<{ code: string }> }) {
@@ -9,7 +9,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     if (!body || typeof body.type !== "string") {
       return NextResponse.json({ error: "无效动作" }, { status: 400 });
     }
-    const result = await getService().dispatchAction(code, getClientId(req), body);
+    const result = await getService().dispatchAction(code, await resolvePlayerId(req), body);
     return NextResponse.json(result);
   } catch (error) {
     return jsonError(error);

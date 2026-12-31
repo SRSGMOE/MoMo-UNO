@@ -2,20 +2,22 @@ import { describe, expect, it } from "vitest";
 import { createDeck, createSingleDeck, drawFromDeck, pickStartingCard } from "@/lib/deck";
 
 describe("牌堆", () => {
-  it("单副牌恰为 108 张且包含 4 张万能牌与 4 张万能+4", () => {
+  it("单副牌恰为 112 张且包含 4 张万能牌、4 张万能+4 与 4 张俄罗斯转盘", () => {
     const deck = createSingleDeck();
-    expect(deck).toHaveLength(108);
+    expect(deck).toHaveLength(112);
     expect(deck.filter((c) => c.value === "wild")).toHaveLength(4);
     expect(deck.filter((c) => c.value === "wild4")).toHaveLength(4);
-    expect(new Set(deck.map((c) => c.id)).size).toBe(108);
+    expect(deck.filter((c) => c.value === "roulette")).toHaveLength(4);
+    expect(new Set(deck.map((c) => c.value === "roulette" ? c.color : "x")).size).toBe(5);
+    expect(new Set(deck.map((c) => c.id)).size).toBe(112);
   });
 
-  it("普通房 108 张，聚会房 216 张，卡牌 id 不重复", () => {
+  it("普通房 112 张，聚会房 224 张，卡牌 id 不重复", () => {
     const normal = createDeck("normal");
     const party = createDeck("party");
-    expect(normal).toHaveLength(108);
-    expect(party).toHaveLength(216);
-    expect(new Set(party.map((c) => c.id)).size).toBe(216);
+    expect(normal).toHaveLength(112);
+    expect(party).toHaveLength(224);
+    expect(new Set(party.map((c) => c.id)).size).toBe(224);
   });
 
   it("牌堆空时回收弃牌堆并保留顶牌", () => {

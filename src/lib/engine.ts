@@ -1,7 +1,10 @@
 import { createDeck, drawFromDeck, pickStartingCard } from "./deck";
 import { ROOM_CAPACITY, normalizeConfig } from "./config";
+import {
+  ROULETTE_READY_MS, ROULETTE_SPIN_MS, rollRoulette, rouletteOutcomeLabel, roulettePenalty,
+} from "./roulette";
 import type {
-  Card, CardColor, GameEvent, PersonalSnapshot, Player, Room, RoomSnapshot,
+  Card, CardColor, GameEvent, PersonalSnapshot, Player, Room, RoomSnapshot, RouletteState,
   Sticker, SystemConfig,
 } from "./types";
 
@@ -46,12 +49,25 @@ export function currentPlayer(room: Room): Player | null {
 export function cardScore(card: Card): number {
   if (card.value === "wild4") return 50;
   if (card.value === "wild") return 40;
-  if (["skip", "reverse", "draw2"].includes(card.value)) return 20;
+  if (["skip", "reverse", "draw2", "roulette"].includes(card.value)) return 20;
   return Number(card.value);
 }
 
-function pushEvent(events: GameEvent[], type: string, message: string, playerId?: string, now = Date.now()) {
-  events.push({ type, message, playerId, createdAt: now });
+/** 是否存在尚未结算的命运转盘（等待点击开始或指针转动中） */
+export function pendingRoulette(room: Room): RouletteState | null {
+  const r = room.roulette;
+  return r && !r.settled ? r : null;
+}
+
+function pushEvent(
+  events: GameEvent[],
+  type: string,
+  message: string,
+  playerId?: string,
+  now = Date.now(),
+  extra?: Pick<GameEvent, "card" | "chosenColor" | "targetId" | "amount" | "direction" | "outcome">,
+) {
+  events.push({ type, message, playerId, createdAt: now, ...extra });
 }
 
 function drawCards(
@@ -77,6 +93,13 @@ function setTurnDeadline(room: Room, config: SystemConfig, now: number) {
   if (!player || room.phase === "finished") {
     room.turnDeadlineMs = null;
     room.turnDurationSec = config.normalTurnSeconds;
+    return;
+  }
+  const pending = pendingRoulette(room);
+  if (pending && pending.playerId === player.id && pending.result === null) {
+    // 等待被触发玩家点击「开始」：倒计时用作等待截止时间
+    room.turnDurationSec = Math.max(1, Math.round(ROULETTE_READY_MS / 1000));
+    room.turnDeadlineMs = pending.readyDeadlineMs;
     return;
   }
   const restricted = player.restrictedTurns > 0;
@@ -132,6 +155,7 @@ export function startGame(room: Room, config: SystemConfig, now: number, rng: ()
   next.direction = 1;
   next.pendingColor = null;
   next.unoWindow = null;
+  next.roulette = null;
   next.tableStartedAt = now;
   next.tableDurationMs = (next.type === "party" ? config.partyTableMinutes : config.defaultTableMinutes) * 60_000;
   next.lastActivityAt = now;
@@ -155,9 +179,42 @@ function finishGame(room: Room, winnerId: string, now: number, events: GameEvent
   room.status = "finished";
   room.turnDeadlineMs = null;
   room.unoWindow = null;
+  room.roulette = null;
   room.lastActivityAt = now;
   room.version += 1;
-  pushEvent(events, "finish", `${winner?.name ?? "玩家"} 获胜，获得 ${bonus} 分！`, winnerId, now);
+  pushEvent(events, "finish", `${winner?.name ?? "玩家"} 获胜，获得 ${bonus} 分！`, winnerId, now, { amount: bonus });
+}
+
+/** 结算命运转盘：按结果罚摸、写入事件，并把完整的出牌时间交还给被触发的玩家 */
+function settleRoulette(
+  room: Room,
+  config: SystemConfig,
+  r: RouletteState,
+  now: number,
+  rng: () => number,
+  events: GameEvent[],
+) {
+  const victim = room.players.find((p) => p.id === r.playerId) ?? null;
+  const outcome = r.result ?? "safe";
+  const penalty = roulettePenalty(outcome);
+  let drawn = 0;
+  if (victim && penalty > 0) {
+    drawn = drawCards(room, victim, penalty, rng);
+    victim.unoCalledAt = null;
+    if (room.unoWindow?.playerId === victim.id) room.unoWindow.resolved = true;
+  }
+  r.settled = true;
+  r.settledAt = now;
+  const label = rouletteOutcomeLabel(outcome);
+  const name = victim?.name ?? "玩家";
+  const message = penalty > 0
+    ? `命运转盘：${name} 抽中 ${label}，摸 ${drawn} 张牌`
+    : `命运转盘：${name} 抽中安全，逃过一劫！`;
+  pushEvent(events, "roulette_result", message, victim?.id, now, { outcome, amount: drawn, targetId: victim?.id });
+  if (victim && room.phase === "awaiting_play" && currentPlayer(room)?.id === victim.id) {
+    // 倒计时从结算这一刻起算，保证被触发的玩家拥有完整出牌时间（即使结算被延迟触发）
+    setTurnDeadline(room, config, now);
+  }
 }
 
 /** 惰性超时结算：桌时到期、UNO 窗口过期、出牌超时 */
@@ -179,6 +236,7 @@ export function applyTimeout(
     next.status = "finished";
     next.turnDeadlineMs = null;
     next.unoWindow = null;
+    next.roulette = null;
     next.version += 1;
     pushEvent(events, "table_expired", "本桌时长已到，房主可续桌或结算", undefined, now);
     return { room: next, events };
@@ -190,18 +248,46 @@ export function applyTimeout(
     pushEvent(events, "uno_window_closed", "UNO 审判窗口已关闭", next.unoWindow.playerId, now);
   }
 
-  if (next.phase === "awaiting_play" && next.turnDeadlineMs !== null && now > next.turnDeadlineMs) {
+  // 命运转盘：等待点击超时后自动开转；指针转满 3 秒后结算罚摸
+  const roulette = pendingRoulette(next);
+  if (roulette) {
+    const victim = next.players.find((p) => p.id === roulette.playerId);
+    if (roulette.result === null && now >= roulette.readyDeadlineMs) {
+      roulette.result = rollRoulette(rng);
+      roulette.startedAt = now;
+      roulette.resolveAt = now + ROULETTE_SPIN_MS;
+      roulette.auto = true;
+      next.turnDeadlineMs = null;
+      changed = true;
+      pushEvent(
+        events,
+        "roulette_spin",
+        `${victim?.name ?? "玩家"} 超时未操作，命运转盘自动开转…`,
+        roulette.playerId,
+        now,
+      );
+    }
+    if (roulette.result !== null && roulette.resolveAt !== null && now >= roulette.resolveAt) {
+      settleRoulette(next, config, roulette, now, rng, events);
+      changed = true;
+    }
+  }
+
+  if (next.phase === "awaiting_play" && next.turnDeadlineMs !== null && now > next.turnDeadlineMs
+    && !pendingRoulette(next)) {
     const player = currentPlayer(next);
     if (player) {
       const drawn = drawCards(next, player, config.timeoutPenaltyDraw, rng);
       player.restrictedTurns = Math.max(player.restrictedTurns, 1);
       player.unoCalledAt = null;
       changed = true;
-      pushEvent(events, "timeout", `${player.name} 超时，罚摸 ${drawn} 张，下次出牌限时 ${config.restrictedTurnSeconds} 秒`, player.id, now);
+      pushEvent(events, "timeout", `${player.name} 超时，罚摸 ${drawn} 张，下次出牌限时 ${config.restrictedTurnSeconds} 秒`, player.id, now, { amount: drawn });
       if (next.unoWindow?.playerId === player.id) {
         next.unoWindow.resolved = true;
       }
     }
+    // 回合因超时结束，清掉可能残留的已结算转盘记录
+    next.roulette = null;
     advanceTurn(next, config, now, 0, events);
     changed = true;
   }
@@ -228,6 +314,9 @@ export function playCard(
   if (next.status !== "playing" || next.phase !== "awaiting_play") {
     return { room: timed.room, events, error: "当前不在出牌阶段" };
   }
+  if (pendingRoulette(next)) {
+    return { room: timed.room, events, error: "命运转盘还没结束，请先完成转盘" };
+  }
   const actor = currentPlayer(next);
   if (!actor || actor.id !== playerId) {
     return { room: timed.room, events, error: "还没轮到你出牌" };
@@ -242,9 +331,13 @@ export function playCard(
 
   actor.hand.splice(idx, 1);
   next.discard.push(card);
+  next.roulette = null;
   if (actor.restrictedTurns > 0) actor.restrictedTurns -= 1;
   actor.unoCalledAt = null;
-  pushEvent(events, "play", `${actor.name} 打出了 ${card.value}`, actor.id, now);
+  pushEvent(events, "play", `${actor.name} 打出了 ${card.value}`, actor.id, now, {
+    card: { ...card },
+    chosenColor: card.color === "wild" ? chosenColor : undefined,
+  });
 
   if (actor.hand.length === 1) {
     // 若上一个 UNO 窗口尚未结算，先按安全关闭，避免窗口被覆盖导致审判丢失
@@ -274,16 +367,18 @@ export function playCard(
   }
 
   let skipCount = 0;
+  const nextPlayer = next.players[nextSeat(next, next.currentTurnIndex, next.direction)];
+  const nextPlayerId = nextPlayer?.id;
   if (card.value === "reverse") {
     if (next.players.length === 2) {
       skipCount = 1;
     } else {
       next.direction = next.direction === 1 ? -1 : 1;
-      pushEvent(events, "reverse", "方向反转！", undefined, now);
+      pushEvent(events, "reverse", "方向反转！", undefined, now, { direction: next.direction });
     }
   } else if (card.value === "skip") {
     skipCount = 1;
-    pushEvent(events, "skip", "跳过下一位！", undefined, now);
+    pushEvent(events, "skip", "跳过下一位！", undefined, now, { targetId: nextPlayerId });
   } else if (card.value === "draw2" || card.value === "wild4") {
     const penalty = card.value === "draw2" ? 2 : 4;
     const victim = next.players[nextSeat(next, next.currentTurnIndex, next.direction)];
@@ -291,10 +386,25 @@ export function playCard(
       const drawn = drawCards(next, victim, penalty, rng);
       victim.restrictedTurns = Math.max(victim.restrictedTurns, 1);
       victim.unoCalledAt = null;
-      pushEvent(events, "penalty_draw", `${victim.name} 被加牌 ${drawn} 张，下次出牌限时 ${config.restrictedTurnSeconds} 秒`, victim.id, now);
+      pushEvent(events, "penalty_draw", `${victim.name} 被加牌 ${drawn} 张，下次出牌限时 ${config.restrictedTurnSeconds} 秒`, victim.id, now, { targetId: victim.id, amount: drawn });
       if (next.unoWindow?.playerId === victim.id) next.unoWindow.resolved = true;
     }
     skipCount = 1;
+  } else if (card.value === "roulette") {
+    // 下一位玩家被送上命运转盘：回合移交给 TA，但需先完成转盘才能出牌或摸牌
+    if (nextPlayer) {
+      next.roulette = {
+        playerId: nextPlayer.id,
+        openedAt: now,
+        readyDeadlineMs: now + ROULETTE_READY_MS,
+        result: null,
+        startedAt: null,
+        resolveAt: null,
+        settled: false,
+        settledAt: null,
+      };
+      pushEvent(events, "roulette_open", `${actor.name} 打出了俄罗斯转盘！${nextPlayer.name} 被送上转盘`, nextPlayer.id, now, { targetId: nextPlayer.id, card: { ...card } });
+    }
   }
 
   advanceTurn(next, config, now, skipCount, events);
@@ -316,17 +426,67 @@ export function drawCard(
   if (next.status !== "playing" || next.phase !== "awaiting_play") {
     return { room: timed.room, events, error: "当前不在出牌阶段" };
   }
+  if (pendingRoulette(next)) {
+    return { room: timed.room, events, error: "命运转盘还没结束，请先完成转盘" };
+  }
   const actor = currentPlayer(next);
   if (!actor || actor.id !== playerId) {
     return { room: timed.room, events, error: "还没轮到你" };
   }
   const drawn = drawCards(next, actor, 1, rng);
+  next.roulette = null;
   actor.unoCalledAt = null;
-  pushEvent(events, "draw", `${actor.name} 摸了 ${drawn} 张牌并结束回合`, actor.id, now);
+  pushEvent(events, "draw", `${actor.name} 摸了 ${drawn} 张牌并结束回合`, actor.id, now, { amount: drawn });
   advanceTurn(next, config, now, 0, events);
   next.lastActivityAt = now;
   next.version += 1;
   return { room: next, events };
+}
+
+/** 被触发的玩家点击「开始」：服务端权威确定转盘结果并开始 3 秒转动 */
+export function spinRoulette(
+  room: Room,
+  config: SystemConfig,
+  playerId: string,
+  now: number,
+  rng: () => number = Math.random,
+): { room: Room; events: GameEvent[]; error?: string } {
+  const timed = applyTimeout(room, config, now, rng);
+  const next = clone(timed.room);
+  const events = timed.events;
+  if (next.status !== "playing" || next.phase !== "awaiting_play") {
+    return { room: timed.room, events, error: "当前不在出牌阶段" };
+  }
+  const r = next.roulette;
+  if (!r || r.settled) return { room: timed.room, events, error: "当前没有待转动的命运转盘" };
+  if (r.playerId !== playerId) return { room: timed.room, events, error: "只有被转盘选中的玩家才能转动指针" };
+  if (r.result !== null) return { room: timed.room, events, error: "转盘已经在转动中" };
+
+  const player = next.players.find((p) => p.id === playerId);
+  r.result = rollRoulette(rng);
+  r.startedAt = now;
+  r.resolveAt = now + ROULETTE_SPIN_MS;
+  next.turnDeadlineMs = null;
+  next.lastActivityAt = now;
+  next.version += 1;
+  pushEvent(events, "roulette_spin", `${player?.name ?? "玩家"} 转动了命运转盘…`, playerId, now);
+  return { room: next, events };
+}
+
+/** 被触发的玩家确认转盘结果后关闭弹窗（清除已结算的转盘记录） */
+export function dismissRoulette(
+  room: Room,
+  playerId: string,
+  now: number,
+): { room: Room; events: GameEvent[]; error?: string } {
+  const r = room.roulette;
+  if (!r || r.playerId !== playerId) return { room, events: [], error: "没有可关闭的命运转盘" };
+  if (!r.settled) return { room, events: [], error: "命运转盘还没结束" };
+  const next = clone(room);
+  next.roulette = null;
+  next.lastActivityAt = now;
+  next.version += 1;
+  return { room: next, events: [] };
 }
 
 export function callUno(
@@ -387,12 +547,12 @@ export function challengeUno(
   if (calledInTime) {
     const drawn = drawCards(next, challenger, config.wrongChallengePenaltyDraw, rng);
     challenger.restrictedTurns = Math.max(challenger.restrictedTurns, 1);
-    pushEvent(events, "challenge_failed", `${challenger.name} 审判失败（${target.name} 已拍 UNO），罚摸 ${drawn} 张`, challengerId, now);
+    pushEvent(events, "challenge_failed", `${challenger.name} 审判失败（${target.name} 已拍 UNO），罚摸 ${drawn} 张`, challengerId, now, { amount: drawn });
   } else {
     const drawn = drawCards(next, target, config.unoPenaltyDraw, rng);
     target.restrictedTurns = Math.max(target.restrictedTurns, 1);
     target.unoCalledAt = null;
-    pushEvent(events, "challenge_success", `${challenger.name} 审判成功！${target.name} 未拍 UNO，罚摸 ${drawn} 张`, targetId, now);
+    pushEvent(events, "challenge_success", `${challenger.name} 审判成功！${target.name} 未拍 UNO，罚摸 ${drawn} 张`, targetId, now, { amount: drawn });
   }
   next.version += 1;
   return { room: next, events };
@@ -454,10 +614,13 @@ export function buildRoomSnapshot(room: Room, viewerId: string | null, config: S
     turnDeadlineMs: room.turnDeadlineMs,
     turnDurationSec: room.turnDurationSec,
     topCard: topCard(room),
+    discardCount: room.discard.length,
     pendingColor: room.pendingColor,
     direction: room.direction,
     unoWindow: room.unoWindow,
+    roulette: room.roulette ? { ...room.roulette } : null,
     chat: room.chat.slice(-100),
+    recentEvents: (room.recentEvents ?? []).slice(-40),
     tableStartedAt: room.tableStartedAt,
     tableDurationMs: room.tableDurationMs,
     version: room.version,

@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG, normalizeConfig } from "./config";
 import { defaultAdmin, defaultStickers } from "./default-data";
 import { hashPassword } from "./auth";
 import { getAdminPassword, getRedisCredentials } from "./env";
-import type { AuditLog, Room, Sticker, SystemConfig, User } from "./types";
+import type { AuditLog, EmailVerification, Room, Sticker, SystemConfig, User } from "./types";
 import type { DataStore } from "./store";
 
 const PREFIX = "momo:";
@@ -115,6 +115,26 @@ export class UpstashStore implements DataStore {
       delete users[id];
       await this.rest.set(PREFIX + "users", users);
     });
+  }
+
+  async getEmailCode(key: string) {
+    await this.ready;
+    const record = await this.rest.get<EmailVerification | null>(PREFIX + "email_code:" + key);
+    if (!record) return null;
+    if (record.expiresAt <= Date.now()) {
+      await this.rest.del(PREFIX + "email_code:" + key);
+      return null;
+    }
+    return record;
+  }
+  async saveEmailCode(key: string, record: EmailVerification) {
+    await this.ready;
+    const ttlSeconds = Math.max(60, Math.ceil((record.expiresAt - Date.now()) / 1000));
+    await this.rest.set(PREFIX + "email_code:" + key, record, { ex: ttlSeconds });
+  }
+  async deleteEmailCode(key: string) {
+    await this.ready;
+    await this.rest.del(PREFIX + "email_code:" + key);
   }
 
   async listAudit(limit = 100) {

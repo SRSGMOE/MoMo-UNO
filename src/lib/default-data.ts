@@ -2,6 +2,20 @@ import type { Sticker, User } from "./types";
 
 export const AVATARS = ["🌸", "🐰", "🐱", "🐻", "🦊", "🐼", "🍓", "🍡", "⭐", "🌈", "🍀", "🫧"];
 
+/** 随机英文昵称素材：形容词 + 动物/意象，长度不超过 12 个字符 */
+const NICKNAME_ADJECTIVES = ["Sunny", "Lucky", "Happy", "Momo", "Minty", "Cocoa", "Berry", "Luna", "Mochi", "Peachy", "Dreamy", "Sparkly"];
+const NICKNAME_NOUNS = ["Bunny", "Kitty", "Bear", "Fox", "Panda", "Star", "Cloud", "Mochi", "Berry", "Bubble"];
+
+export function randomEnglishNickname(): string {
+  const adj = NICKNAME_ADJECTIVES[Math.floor(Math.random() * NICKNAME_ADJECTIVES.length)];
+  const noun = NICKNAME_NOUNS[Math.floor(Math.random() * NICKNAME_NOUNS.length)];
+  return `${adj}${noun}`.slice(0, 16);
+}
+
+export function randomAvatar(): string {
+  return AVATARS[Math.floor(Math.random() * AVATARS.length)];
+}
+
 export function defaultStickers(now = Date.now()): Sticker[] {
   const defs: Array<[string, string, Sticker["category"], string]> = [
     ["uno-call", "UNO!", "uno", "#FF8FB1"],

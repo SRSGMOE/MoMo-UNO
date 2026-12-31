@@ -10,6 +10,11 @@ export const MAX_TABLES_MAX = 100;
 
 export const DEFAULT_CONFIG: SystemConfig = {
   maxTables: 4,
+  allowRegistration: true,
+  emailVerifyRegister: false,
+  emailVerifyReset: true,
+  emailCodeTtlSeconds: 600,
+  emailCodeCooldownSeconds: 60,
   normalTurnSeconds: 10,
   restrictedTurnSeconds: 5,
   unoWindowSeconds: 4,
@@ -35,6 +40,11 @@ export function normalizeConfig(input: Partial<SystemConfig> | undefined, base: 
   const unoWindowSeconds = clamp(merged.unoWindowSeconds, 1, Math.min(15, normalTurnSeconds));
   return {
     maxTables: clamp(merged.maxTables, MAX_TABLES_MIN, MAX_TABLES_MAX),
+    allowRegistration: merged.allowRegistration !== false,
+    emailVerifyRegister: Boolean(merged.emailVerifyRegister),
+    emailVerifyReset: merged.emailVerifyReset !== false,
+    emailCodeTtlSeconds: clamp(Number(merged.emailCodeTtlSeconds ?? 600), 60, 1800),
+    emailCodeCooldownSeconds: clamp(Number(merged.emailCodeCooldownSeconds ?? 60), 10, 300),
     normalTurnSeconds,
     restrictedTurnSeconds: clamp(merged.restrictedTurnSeconds, 1, normalTurnSeconds),
     unoWindowSeconds,

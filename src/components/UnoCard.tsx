@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import type { CSSProperties } from "react";
 import type { Card, CardColor } from "@/lib/types";
 
 export const COLOR_HEX: Record<CardColor, string> = {
@@ -11,79 +12,129 @@ export const COLOR_HEX: Record<CardColor, string> = {
   wild: "#9B8CFF",
 };
 
+/** 与卡面同色系的深色，用于白色椭圆内的符号，保证对比度 */
+export const COLOR_DEEP: Record<CardColor, string> = {
+  red: "#D93A69",
+  yellow: "#B07410",
+  blue: "#2479C9",
+  green: "#1B9470",
+  wild: "#6A55E0",
+};
+
 const VALUE_LABEL: Record<string, string> = {
   skip: "⊘",
   reverse: "⇄",
   draw2: "+2",
+  roulette: "☠",
   wild: "✦",
   wild4: "+4",
 };
+
+const SIZES = {
+  sm: { box: "w-11 h-16 rounded-xl", glyph: "text-[15px]", corner: "text-[8px]" },
+  md: { box: "w-14 h-20 rounded-[14px]", glyph: "text-[19px]", corner: "text-[9px]" },
+  lg: { box: "w-20 h-28 rounded-[18px]", glyph: "text-[28px]", corner: "text-[11px]" },
+  xl: { box: "w-[92px] h-[128px] rounded-[20px]", glyph: "text-[32px]", corner: "text-[12px]" },
+  hand: { box: "hand-card rounded-[14px]", glyph: "hand-glyph", corner: "text-[9px]" },
+} as const;
+
+export type UnoCardSize = keyof typeof SIZES;
 
 export function UnoCard({
   card,
   size = "md",
   playable = false,
+  selected = false,
+  locked = false,
   onClick,
+  onDoubleClick,
   className,
+  style,
 }: {
   card: Card;
-  size?: "sm" | "md" | "lg";
+  size?: UnoCardSize;
+  /** 当前回合可打出：上浮高亮 */
   playable?: boolean;
+  /** 已被选中（等待点击「出牌」） */
+  selected?: boolean;
+  /** 轮到自己但不可打出：降低饱和度区分 */
+  locked?: boolean;
   onClick?: () => void;
+  onDoubleClick?: () => void;
   className?: string;
+  style?: CSSProperties;
 }) {
-  const dims = size === "sm" ? "w-11 h-16" : size === "lg" ? "w-20 h-28" : "w-14 h-20";
   const label = VALUE_LABEL[card.value] ?? card.value;
   const isWild = card.color === "wild";
+  const cornerColor = card.color === "yellow" ? "#7A4A08" : "#FFFFFF";
+  const bg = isWild
+    ? "conic-gradient(from 45deg, #FF6B8B 0 25%, #FFC84A 0 50%, #5BD6A8 0 75%, #5FB8FF 0)"
+    : COLOR_HEX[card.color];
 
   return (
     <button
       type="button"
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       disabled={!onClick}
+      data-color={card.color}
+      data-selected={selected ? "true" : undefined}
       className={clsx(
-        "uno-card relative shrink-0 rounded-2xl border-[3px] border-white transition-all duration-150 select-none",
-        dims,
-        playable ? "cursor-pointer hover:-translate-y-2 shadow-pop" : "shadow-card",
-        onClick ? "" : "cursor-default",
+        "uno-card relative shrink-0 select-none border-[3px] border-white text-white transition-all duration-150",
+        SIZES[size].box,
+        playable && "is-playable cursor-pointer",
+        locked && "is-locked",
+        selected && "is-selected",
+        !onClick && "cursor-default",
         className,
       )}
-      style={{ backgroundColor: COLOR_HEX[card.color] }}
+      style={{ background: bg, ...style }}
       aria-label={`${card.color} ${card.value}`}
+      aria-pressed={selected || undefined}
     >
-      <div className={clsx(
-        "absolute inset-1.5 flex items-center justify-center rounded-xl border-2 border-white/70",
-        isWild ? "bg-white/25" : "bg-white/20",
-      )}>
-        <span
-          className={clsx(
-            "font-black leading-none drop-shadow-sm",
-            size === "sm" ? "text-base" : size === "lg" ? "text-3xl" : "text-xl",
-            ["red", "blue", "wild"].includes(card.color) ? "text-white" : "text-ink",
-          )}
-        >
+      <span className="card-gloss pointer-events-none absolute inset-0" aria-hidden="true" />
+      <span className={clsx("card-face", isWild && "is-wild")} aria-hidden="true">
+        <span className="card-oval">
+          <span
+            className={clsx("card-glyph font-black leading-none", SIZES[size].glyph)}
+            style={{ color: COLOR_DEEP[card.color] }}
+          >
+            {label}
+          </span>
+        </span>
+        <span className={clsx("card-corner card-corner-tl", SIZES[size].corner)} style={{ color: cornerColor }}>
           {label}
         </span>
-      </div>
-      <span
-        className={clsx(
-          "absolute bottom-1 left-1.5 font-black text-[10px]",
-          ["red", "blue", "wild"].includes(card.color) ? "text-white/90" : "text-ink/80",
-        )}
-      >
-        UNO
+        <span className={clsx("card-corner card-corner-br", SIZES[size].corner)} style={{ color: cornerColor }}>
+          {label}
+        </span>
       </span>
     </button>
   );
 }
 
-export function CardBack({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
-  const dims = size === "sm" ? "w-11 h-16" : size === "lg" ? "w-20 h-28" : "w-14 h-20";
+export function CardBack({
+  size = "md",
+  className,
+  style,
+}: {
+  size?: "sm" | "md" | "lg" | "xl";
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const box = size === "sm"
+    ? "w-11 h-16 rounded-xl"
+    : size === "xl"
+      ? "w-[92px] h-[128px] rounded-[20px]"
+      : size === "lg"
+        ? "w-20 h-28 rounded-[18px]"
+        : "w-14 h-20 rounded-[14px]";
+  const starSize = size === "sm" ? 12 : size === "xl" ? 26 : size === "lg" ? 24 : 16;
   return (
-    <div className={clsx("uno-card relative shrink-0 rounded-2xl border-[3px] border-white bg-grape shadow-card", dims)}>
-      <div className="absolute inset-1.5 flex items-center justify-center rounded-xl border-2 border-white/60 bg-grape-soft/30">
-        <span className="text-lg font-black text-white">✦</span>
-      </div>
+    <div className={clsx("uno-card card-back relative shrink-0 border-[3px] border-white", box, className)} style={style} aria-hidden="true">
+      <span className="card-back-frame">
+        <span className="card-back-star" style={{ fontSize: starSize }}>✦</span>
+      </span>
     </div>
   );
 }

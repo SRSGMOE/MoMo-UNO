@@ -11,6 +11,12 @@ import type { AuditLog, RoomSnapshot, Sticker, SystemConfig, User } from "@/lib/
 
 type Tab = "overview" | "rooms" | "stickers" | "users" | "config" | "audit";
 
+interface MailStatus {
+  configured: boolean;
+  provider: string;
+  from: string | null;
+}
+
 interface Overview {
   onlinePlayers: number; activeTables: number; maxTables: number;
   totalUsers: number; bannedUsers: number; totalStickers: number; enabledStickers: number;
@@ -42,6 +48,7 @@ export default function AdminPage() {
   const [stickers, setStickers] = useState<Sticker[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [config, setConfig] = useState<SystemConfig | null>(null);
+  const [mail, setMail] = useState<MailStatus | null>(null);
   const [logs, setLogs] = useState<AuditLog[]>([]);
 
   const [stickerForm, setStickerForm] = useState<Partial<Sticker>>({});
@@ -57,11 +64,11 @@ export default function AdminPage() {
         adminFetch<{ rooms: RoomSnapshot[] }>("/api/admin/rooms"),
         adminFetch<{ stickers: Sticker[] }>("/api/admin/stickers"),
         adminFetch<{ users: User[] }>("/api/admin/users"),
-        adminFetch<{ config: SystemConfig }>("/api/admin/config"),
+        adminFetch<{ config: SystemConfig; mail?: MailStatus }>("/api/admin/config"),
         adminFetch<{ logs: AuditLog[] }>("/api/admin/audit"),
       ]);
       setOverview(ov); setRooms(rm.rooms); setStickers(st.stickers); setUsers(us.users);
-      setConfig(cf.config); setConfigForm(cf.config); setLogs(lg.logs);
+      setConfig(cf.config); setConfigForm(cf.config); setMail(cf.mail ?? null); setLogs(lg.logs);
       setLoggedIn(true);
     } catch (e) {
       setError((e as Error).message);
@@ -327,6 +334,7 @@ export default function AdminPage() {
                       <div className="text-xs font-black">{u.nickname} <span className="font-bold text-ink-soft">@{u.username}</span></div>
                       <div className="text-[11px] font-bold text-ink-soft">
                         {u.role === "admin" ? "管理员" : "玩家"} · {u.status === "banned" ? `已封禁（${u.banReason || "-"}）` : "正常"}
+                        {u.email ? ` · ${u.email}` : ""}
                         {u.note ? ` · ${u.note}` : ""}
                       </div>
                     </div>
@@ -425,6 +433,43 @@ export default function AdminPage() {
             <label className="flex items-center gap-2"><input type="checkbox" checked={configForm.allowNewRooms ?? config.allowNewRooms}
               onChange={(e) => setConfigForm({ ...configForm, allowNewRooms: e.target.checked })} /> 允许创建新房间</label>
           </div>
+
+          <div className="mt-6 rounded-3xl border-2 border-cream bg-cream/50 p-4">
+            <h3 className="mb-3 text-sm font-black">注册与邮箱验证</h3>
+            <div className="admin-config-grid grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-xs font-bold">
+                <input type="checkbox" checked={configForm.allowRegistration ?? config.allowRegistration}
+                  onChange={(e) => setConfigForm({ ...configForm, allowRegistration: e.target.checked })} /> 开放注册
+              </label>
+              <label className="flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-xs font-bold">
+                <input type="checkbox" checked={configForm.emailVerifyRegister ?? config.emailVerifyRegister}
+                  onChange={(e) => setConfigForm({ ...configForm, emailVerifyRegister: e.target.checked })} /> 注册需要邮箱验证码
+              </label>
+              <label className="flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-xs font-bold">
+                <input type="checkbox" checked={configForm.emailVerifyReset ?? config.emailVerifyReset}
+                  onChange={(e) => setConfigForm({ ...configForm, emailVerifyReset: e.target.checked })} /> 找回密码使用邮箱验证
+              </label>
+              <label className="block text-xs font-bold">
+                验证码有效期（秒，60~1800）
+                <input className="input-cute mt-1" type="number" min={60} max={1800}
+                  value={configForm.emailCodeTtlSeconds ?? config.emailCodeTtlSeconds}
+                  onChange={(e) => setConfigForm({ ...configForm, emailCodeTtlSeconds: Number(e.target.value) })} />
+              </label>
+              <label className="block text-xs font-bold">
+                验证码发送间隔（秒，10~300）
+                <input className="input-cute mt-1" type="number" min={10} max={300}
+                  value={configForm.emailCodeCooldownSeconds ?? config.emailCodeCooldownSeconds}
+                  onChange={(e) => setConfigForm({ ...configForm, emailCodeCooldownSeconds: Number(e.target.value) })} />
+              </label>
+            </div>
+            <p className="mt-3 rounded-2xl bg-white px-4 py-2 text-[11px] font-bold leading-relaxed text-ink-soft">
+              {mail?.configured
+                ? `邮件服务已配置（${mail.provider}，发件人 ${mail.from}）。`
+                : "邮件服务未配置：请设置环境变量 RESEND_API_KEY 与 MAIL_FROM。开发环境验证码会直接返回给前端显示，生产环境启用邮箱验证前请先配置邮件服务。"}
+              <br />关闭“开放注册”后，大厅注册入口显示“尚未开放”，服务端同步拒绝注册；关闭“找回密码使用邮箱验证”后，玩家无法自助找回密码。
+            </p>
+          </div>
+
           <label className="mt-4 block text-xs font-bold">
             全站公告
             <input className="input-cute mt-1" maxLength={200} value={configForm.announcement ?? config.announcement}

@@ -1,7 +1,12 @@
 "use client";
 
+const PLAYER_ID_KEY = "momo_player_id";
+
+/** 已登录注册账号时返回账号 ID，否则返回本地访客 ID */
 export function getClientId(): string {
   if (typeof window === "undefined") return "";
+  const authed = window.localStorage.getItem(PLAYER_ID_KEY);
+  if (authed && /^[a-zA-Z0-9_-]{6,64}$/.test(authed)) return authed;
   const key = "momo_client_id";
   let id = window.localStorage.getItem(key);
   if (!id || !/^[a-zA-Z0-9_-]{6,64}$/.test(id)) {
@@ -9,6 +14,13 @@ export function getClientId(): string {
     window.localStorage.setItem(key, id);
   }
   return id;
+}
+
+/** 登录 / 注册后绑定账号 ID 作为玩家身份；退出登录传 null 恢复访客身份 */
+export function setAuthClientId(userId: string | null) {
+  if (typeof window === "undefined") return;
+  if (userId) window.localStorage.setItem(PLAYER_ID_KEY, userId);
+  else window.localStorage.removeItem(PLAYER_ID_KEY);
 }
 
 export function getProfile(): { name: string; avatar: string } {

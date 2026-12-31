@@ -6,6 +6,7 @@ const COLOR_VALUES: CardValue[] = [
   "1", "1", "2", "2", "3", "3", "4", "4", "5", "5",
   "6", "6", "7", "7", "8", "8", "9", "9",
   "skip", "skip", "reverse", "reverse", "draw2", "draw2",
+  "roulette",
 ];
 
 export function createSingleDeck(): Card[] {
