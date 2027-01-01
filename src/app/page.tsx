@@ -502,7 +502,7 @@ export default function HomePage() {
       </header>
 
       {lobbyNotice && (
-        <div role="status" className="mb-4 rounded-3xl border-2 border-white bg-mint-soft px-5 py-2.5 text-center text-sm font-black text-ink shadow-card">
+        <div role="status" className="lobby-notice mb-4 rounded-3xl border-2 border-white bg-mint-soft px-5 py-2.5 text-center text-sm font-black text-ink shadow-card">
           {lobbyNotice}
         </div>
       )}
@@ -522,7 +522,7 @@ export default function HomePage() {
       </section>
 
       {config?.announcement && (
-        <div className="mb-6 rounded-3xl border-2 border-lemon bg-lemon-soft/90 px-5 py-3 text-sm font-bold text-ink">
+        <div className="lobby-announcement mb-6 rounded-3xl border-2 border-lemon bg-lemon-soft/90 px-5 py-3 text-sm font-bold text-ink">
           <Sparkles className="mr-2 inline text-sakura" size={16} /> {config.announcement}
         </div>
       )}
@@ -617,7 +617,7 @@ export default function HomePage() {
 
             {modal === "info" && !authUser && (
               <div>
-                <div className="text-center">
+                <div className="lobby-auth-head text-center">
                   <Mascot size={70} mood="happy" className="mx-auto" />
                   <h4 className="mt-1 text-base font-black">请先登录</h4>
                   <p className="mt-1 text-xs font-bold text-ink-soft">登录后即可在“我的信息”中更换头像和昵称</p>
@@ -627,7 +627,7 @@ export default function HomePage() {
                   <div className="mt-3 rounded-2xl bg-mint-soft px-4 py-2 text-center text-xs font-black text-ink">{profileNotice}</div>
                 )}
 
-                <div className="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-cream p-1">
+                <div className="lobby-auth-tabs mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-cream p-1">
                   <button
                     type="button"
                     onClick={() => { setAuthTab("login"); setModalError(""); setProfileNotice(""); }}
@@ -645,7 +645,7 @@ export default function HomePage() {
                 </div>
 
                 {authTab === "login" && (
-                  <form onSubmit={handleLogin} className="mt-4 space-y-3">
+                  <form onSubmit={handleLogin} className="lobby-form lobby-form-login mt-4 space-y-3">
                     <label className="block text-xs font-black">
                       账号
                       <input
@@ -692,7 +692,7 @@ export default function HomePage() {
                 )}
 
                 {authTab === "register" && registrationOpen && (
-                  <form onSubmit={handleRegister} className="mt-4 space-y-3">
+                  <form onSubmit={handleRegister} className="lobby-form lobby-form-register mt-4 space-y-3">
                     <label className="block text-xs font-black">
                       账号
                       <input
@@ -728,11 +728,11 @@ export default function HomePage() {
                         </button>
                       </div>
                     </div>
-                    <div>
+                    <div className="lobby-span-full">
                       <div className="text-xs font-black">
                         头像 <span className="font-bold text-ink-soft">（从系统自带头像中选择）</span>
                       </div>
-                      <div className="mt-1.5 grid grid-cols-6 gap-2">
+                      <div className="lobby-avatar-grid mt-1.5 grid grid-cols-6 gap-2">
                         {AVATARS.map((a) => (
                           <button
                             key={a}
@@ -826,7 +826,7 @@ export default function HomePage() {
                         <p className="mt-1 text-xs font-bold text-ink-soft">请联系管理员重置密码，或稍后再试~</p>
                       </div>
                     ) : (
-                      <form onSubmit={handleReset} className="space-y-3">
+                      <form onSubmit={handleReset} className="lobby-form lobby-form-reset space-y-3">
                         <p className="text-xs font-bold text-ink-soft">通过注册时绑定的邮箱验证码重置密码</p>
                         <label className="block text-xs font-black">
                           账号
@@ -929,7 +929,7 @@ export default function HomePage() {
 
             {modal === "info" && authUser && (
               <div>
-                <div className="flex items-center gap-3 rounded-2xl bg-cream p-4">
+                <div className="lobby-profile-card flex items-center gap-3 rounded-2xl bg-cream p-4">
                   <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-white text-3xl shadow-card">{authUser.avatar}</span>
                   <div className="min-w-0">
                     <div className="truncate text-lg font-black">{authUser.nickname}</div>
@@ -938,12 +938,12 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                <form onSubmit={handleSaveProfile} className="mt-4 space-y-4">
+                <form onSubmit={handleSaveProfile} className="lobby-form-stack lobby-form-profile mt-4 space-y-4">
                   <div>
                     <div className="text-xs font-black">
                       头像选择 <span className="font-bold text-ink-soft">（仅支持系统自带头像，不支持上传）</span>
                     </div>
-                    <div className="mt-2 grid grid-cols-6 gap-2">
+                    <div className="lobby-avatar-grid mt-2 grid grid-cols-6 gap-2">
                       {AVATARS.map((a) => (
                         <button
                           key={a}
@@ -985,7 +985,7 @@ export default function HomePage() {
             )}
 
             {modal === "create" && (
-              <form onSubmit={handleCreate} className="space-y-4">
+              <form onSubmit={handleCreate} className="lobby-form-stack lobby-form-create space-y-4">
                 <div>
                   <div className="mb-2 text-xs font-black">游戏选择</div>
                   <div className="flex items-center gap-3 rounded-2xl border-2 border-sakura bg-sakura-soft/80 p-4">

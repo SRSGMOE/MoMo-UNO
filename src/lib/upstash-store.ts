@@ -1,7 +1,7 @@
 import { Redis } from "@upstash/redis";
 import RedisClient from "ioredis";
 import { DEFAULT_CONFIG, normalizeConfig } from "./config";
-import { defaultAdmin, defaultStickers } from "./default-data";
+import { defaultAdmin, migrateDefaultStickers, STICKER_CATALOG_VERSION } from "./default-data";
 import { hashPassword } from "./auth";
 import { getAdminPassword, getRedisCredentials } from "./env";
 import type { AuditLog, EmailVerification, Room, Sticker, SystemConfig, User } from "./types";
@@ -34,13 +34,28 @@ export class UpstashStore implements DataStore {
 
   private async seed() {
     await this.rest.set(PREFIX + "config", DEFAULT_CONFIG, { nx: true });
-    await this.rest.set(PREFIX + "stickers", defaultStickers(), { nx: true });
+    await this.ensureStickerCatalog();
     const users = await this.rest.get<Record<string, User> | null>(PREFIX + "users");
     if (!users) {
       const admin = defaultAdmin();
       admin.passwordHash = hashPassword(getAdminPassword());
       await this.rest.set(PREFIX + "users", { [admin.id]: admin }, { nx: true });
     }
+  }
+
+  /**
+   * 内置表情目录一次性迁移：
+   * 旧版存储只有 momo:stickers（旧 24 个内置表情）而没有版本号；
+   * 发现版本不一致时用新版 12 个默认表情替换旧内置表情，并保留管理员自定义表情。
+   * 迁移完成后写入版本号，后续管理员的启用/停用/排序/删除修改不会被覆盖。
+   */
+  private async ensureStickerCatalog() {
+    const storedVersion = await this.rest.get<string | number | null>(PREFIX + "stickers_version");
+    if (Number(storedVersion) === STICKER_CATALOG_VERSION) return;
+    const existing = (await this.rest.get<Sticker[]>(PREFIX + "stickers")) ?? [];
+    const migrated = migrateDefaultStickers(existing);
+    await this.rest.set(PREFIX + "stickers", migrated);
+    await this.rest.set(PREFIX + "stickers_version", STICKER_CATALOG_VERSION);
   }
 
   async getRoom(code: string) {

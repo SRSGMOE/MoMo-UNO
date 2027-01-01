@@ -17,6 +17,9 @@ export function randomAvatar(): string {
   return AVATARS[Math.floor(Math.random() * AVATARS.length)];
 }
 
+/** 内置表情目录版本：每次调整默认表情列表时递增，用于把已有存储里的旧内置表情迁移到新目录 */
+export const STICKER_CATALOG_VERSION = 2;
+
 export function defaultStickers(now = Date.now()): Sticker[] {
   // 默认 12 个 Emoji 表情（3 列 × 4 行）：生气/大笑/尴尬/大哭/惊讶/喜爱 · 握手/点赞/比耶/鼓掌/拜托/OK
   const defs: Array<[string, string, string, Sticker["category"], string]> = [
@@ -44,6 +47,22 @@ export function defaultStickers(now = Date.now()): Sticker[] {
     builtin: true,
     createdAt: now,
   }));
+}
+
+/**
+ * 把存储里的旧版内置表情迁移到当前默认目录：
+ * - 旧版内置表情（含被管理员改过名称/启停的旧内置项）统一替换为新版 12 个表情；
+ * - 保留管理员自行新增的非内置表情，排在默认表情之后，原样保留启停与排序信息；
+ * - 若自定义表情与新版默认 id 冲突则丢弃自定义项，避免出现重复 id。
+ */
+export function migrateDefaultStickers(existing: Sticker[], now = Date.now()): Sticker[] {
+  const defaults = defaultStickers(now);
+  const defaultIds = new Set(defaults.map((s) => s.id));
+  const custom = (existing ?? [])
+    .filter((s) => !s.builtin && !defaultIds.has(s.id))
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((s, index) => ({ ...s, sortOrder: defaults.length + index }));
+  return [...defaults, ...custom];
 }
 
 export function defaultAdmin(now = Date.now()): User {

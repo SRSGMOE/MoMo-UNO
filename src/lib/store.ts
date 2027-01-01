@@ -1,5 +1,5 @@
 import { DEFAULT_CONFIG, normalizeConfig } from "./config";
-import { defaultAdmin, defaultStickers } from "./default-data";
+import { defaultAdmin, defaultStickers, migrateDefaultStickers, STICKER_CATALOG_VERSION } from "./default-data";
 import type { AuditLog, EmailVerification, Room, Sticker, SystemConfig, User } from "./types";
 import { hashPassword } from "./auth";
 import { getAdminPassword, getRedisCredentials } from "./env";
@@ -41,6 +41,8 @@ export class MemoryStore implements DataStore {
   private rooms = new Map<string, Room>();
   private config: SystemConfig = { ...DEFAULT_CONFIG };
   private stickers = new Map<string, Sticker>();
+  /** 当前内存里的内置表情目录版本；旧进程热更新后该字段可能为 undefined，会触发一次目录迁移 */
+  private stickerCatalogVersion: number = STICKER_CATALOG_VERSION;
   private users = new Map<string, User>();
   private emailCodes = new Map<string, EmailVerification>();
   private audit: AuditLog[] = [];
@@ -64,9 +66,19 @@ export class MemoryStore implements DataStore {
   async getConfig() { return normalizeConfig(this.config); }
   async saveConfig(config: SystemConfig) { this.config = normalizeConfig(config); }
 
-  async listStickers() { return [...this.stickers.values()].sort((a, b) => a.sortOrder - b.sortOrder); }
-  async saveSticker(sticker: Sticker) { this.stickers.set(sticker.id, structuredClone(sticker)); }
-  async deleteSticker(id: string) { this.stickers.delete(id); }
+  /** 把旧版内置表情迁移到当前默认目录（保留管理员自定义表情） */
+  private ensureStickerCatalog() {
+    if (this.stickerCatalogVersion === STICKER_CATALOG_VERSION) return;
+    const current = [...this.stickers.values()].sort((a, b) => a.sortOrder - b.sortOrder);
+    const migrated = migrateDefaultStickers(current);
+    this.stickers.clear();
+    migrated.forEach((s) => this.stickers.set(s.id, s));
+    this.stickerCatalogVersion = STICKER_CATALOG_VERSION;
+  }
+
+  async listStickers() { this.ensureStickerCatalog(); return [...this.stickers.values()].sort((a, b) => a.sortOrder - b.sortOrder); }
+  async saveSticker(sticker: Sticker) { this.ensureStickerCatalog(); this.stickers.set(sticker.id, structuredClone(sticker)); }
+  async deleteSticker(id: string) { this.ensureStickerCatalog(); this.stickers.delete(id); }
 
   async getUser(id: string) { return this.users.get(id) ?? null; }
   async findUserByUsername(username: string) {
