@@ -168,11 +168,21 @@ export default function HomePage() {
   };
 
   const openCreate = () => {
+    if (!authUser) {
+      openInfo();
+      setModalError("请先登录账号后再创建房间");
+      return;
+    }
     setModalError("");
     setModal("create");
   };
 
   const openJoin = () => {
+    if (!authUser) {
+      openInfo();
+      setModalError("请先登录账号后再加入房间");
+      return;
+    }
     setModalError("");
     setModal("join");
   };
@@ -678,7 +688,7 @@ export default function HomePage() {
                     </label>
                     <div>
                       <label className="block text-xs font-black" htmlFor="reg-nickname">
-                        昵称 <span className="font-bold text-ink-soft">（默认随机英文名）</span>
+                        昵称
                       </label>
                       <div className="mt-1 flex gap-2">
                         <input
@@ -691,12 +701,12 @@ export default function HomePage() {
                         />
                         <button
                           type="button"
-                          className="btn-soft shrink-0 px-3"
-                          title="换一个随机英文名"
-                          aria-label="换一个随机英文名"
+                          className="btn-soft shrink-0 px-3 text-xs"
+                          title="随机生成英文昵称"
+                          aria-label="随机生成英文昵称"
                           onClick={() => setRegNickname(randomEnglishNickname())}
                         >
-                          <RefreshCw size={14} />
+                          <RefreshCw size={14} /> 随机
                         </button>
                       </div>
                     </div>
@@ -742,10 +752,10 @@ export default function HomePage() {
                       />
                     </label>
                     <label className="block text-xs font-black">
-                      邮箱地址{" "}
-                      <span className="font-bold text-ink-soft">
-                        {emailVerifyRegister ? "（用于接收验证码）" : "（默认无需验证码）"}
-                      </span>
+                      邮箱地址
+                      {emailVerifyRegister && (
+                        <span className="font-bold text-ink-soft">（用于接收验证码）</span>
+                      )}
                       <input
                         className="input-cute mt-1"
                         type="email"

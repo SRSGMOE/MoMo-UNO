@@ -2,7 +2,7 @@
 
 import { useMemo, type CSSProperties, type ReactNode, type RefObject } from "react";
 import clsx from "clsx";
-import { Copy, Lock, Play, PlusCircle, Sparkles } from "lucide-react";
+import { Check, Copy, Lock, Play, PlusCircle, Sparkles } from "lucide-react";
 import type { Card, CardColor, PersonalSnapshot } from "@/lib/types";
 import { CardBack, COLOR_HEX, UnoCard } from "@/components/UnoCard";
 import { Mascot } from "@/components/Mascot";
@@ -26,38 +26,14 @@ function discardUnderLayers(count: number): number {
 }
 
 /**
- * 计算回合指针相对头像的摆放方向：
- * - 自己（左下）：放在头像左侧、避免压到下方昵称牌；
- * - 顶部弧线中段：放在头像左侧（气泡在右侧）；
- * - 其余座位：沿牌桌中心向外的方向摆放，尾巴对准头像。
+ * 回合指针统一放在当前回合玩家头像的右上角：
+ * 只负责把指针锚到座位坐标上，具体偏移交给 CSS（--turn-pointer-x / -y）。
  */
 function pointerVars(slot: SeatSlot): CSSProperties {
-  const useLeftSide = !slot.isMe && slot.y < 32 && slot.x >= 34 && slot.x <= 66;
-  let ux: number;
-  let uy: number;
-  if (slot.isMe) {
-    ux = -0.97;
-    uy = 0.24;
-  } else if (useLeftSide) {
-    ux = -0.995;
-    uy = -0.1;
-  } else {
-    const dx = slot.x - 50;
-    const dy = slot.y - 45;
-    const len = Math.hypot(dx, dy) || 1;
-    ux = dx / len;
-    uy = dy / len;
-    // 右侧中段的座位把指针略微上移，避开头像右下角的牌数徽章
-    if (slot.x >= 66 && uy > -0.35) {
-      ux = 0.94;
-      uy = -0.34;
-    }
-  }
-  const rot = (Math.atan2(ux, -uy) * 180) / Math.PI;
-  return sx({ left: `${slot.x}%`, top: `${slot.y}%`, "--ux": ux.toFixed(3), "--uy": uy.toFixed(3), "--rot": `${rot.toFixed(1)}deg` });
+  return sx({ left: `${slot.x}%`, top: `${slot.y}%` });
 }
 
-/** 指向当前回合玩家的可爱大指针（默认朝下，通过旋转对准头像，带跳动） */
+/** 指向当前回合玩家的可爱大指针（统一位于头像右上角，默认朝下，带跳动） */
 function TurnPointer({ slot }: { slot: SeatSlot }) {
   return (
     <div className="turn-pointer" style={pointerVars(slot)} aria-hidden="true">
@@ -95,6 +71,7 @@ export function TableStage({
   deckWiggle,
   canKick,
   onStart,
+  onToggleReady,
   onCopy,
   onPassword,
   onDraw,
@@ -115,6 +92,7 @@ export function TableStage({
   deckWiggle: number;
   canKick: boolean;
   onStart: () => void;
+  onToggleReady: () => void;
   onCopy: () => void;
   onPassword: () => void;
   onDraw: () => void;
@@ -163,6 +141,12 @@ export function TableStage({
 
   const minPlayers = snap.type === "party" ? 5 : 2;
   const need = Math.max(0, minPlayers - snap.playerCount);
+  const me = snap.players.find((p) => p.id === snap.myId) ?? null;
+  const myReady = Boolean(me && !isHost && me.ready);
+  const others = snap.players.filter((p) => p.id !== snap.hostId);
+  const unreadyOthers = others.filter((p) => !p.ready);
+  const allReady = others.length > 0 && unreadyOthers.length === 0;
+  const canStart = isHost && need === 0 && allReady;
   const lowTime = snap.status === "playing" && remainingMs <= 3000;
   void nowMs;
 
@@ -278,13 +262,27 @@ export function TableStage({
               {need > 0
                 ? `还差 ${need} 位小伙伴就能开局啦，把房间号分享给朋友吧 ~`
                 : isHost
-                  ? "小伙伴到齐啦，点击开始牌局！"
-                  : "人齐啦，等待房主开始牌局…"}
+                  ? (allReady
+                    ? "小伙伴到齐啦，点击开始牌局！"
+                    : `还有 ${unreadyOthers.length} 位小伙伴未准备，等大家准备好再开局吧 ~`)
+                  : (myReady
+                    ? "你已准备，等待房主开始牌局…"
+                    : "点击「准备」告诉房主你准备好啦 ~")}
             </p>
             <div className="waiting-avatars" aria-hidden="true">
-              {snap.players.map((p) => (
-                <span key={p.id} className="waiting-avatar" title={p.name}>{p.avatar}</span>
-              ))}
+              {snap.players.map((p) => {
+                const ready = p.id !== snap.hostId && p.ready;
+                return (
+                  <span
+                    key={p.id}
+                    className={clsx("waiting-avatar", p.id === snap.hostId && "is-host", ready && "is-ready")}
+                    title={`${p.name}${p.id === snap.hostId ? "（房主）" : ready ? "（已准备）" : "（未准备）"}`}
+                  >
+                    {p.avatar}
+                    {ready && <i className="waiting-avatar-check">✓</i>}
+                  </span>
+                );
+              })}
               {Array.from({ length: Math.max(0, minPlayers - snap.playerCount) }, (_, i) => (
                 <span key={`empty-${i}`} className="waiting-avatar is-empty">?</span>
               ))}
@@ -299,11 +297,25 @@ export function TableStage({
                 </button>
               )}
               {isHost ? (
-                <button type="button" className="btn-cute bg-mint text-sm" disabled={need > 0} onClick={onStart}>
+                <button
+                  type="button"
+                  className={clsx("btn-cute text-sm start-btn", canStart ? "bg-mint" : "is-locked")}
+                  disabled={!canStart}
+                  aria-disabled={!canStart}
+                  onClick={onStart}
+                >
                   <Play size={16} /> 开始牌局
                 </button>
               ) : (
-                <span className="waiting-wait">等待房主开始<span className="waiting-dots" aria-hidden="true" /></span>
+                myReady ? (
+                  <button type="button" className="btn-soft text-xs ready-btn is-ready" onClick={onToggleReady}>
+                    <Check size={14} /> 取消准备
+                  </button>
+                ) : (
+                  <button type="button" className="btn-cute bg-sakura text-sm ready-btn" onClick={onToggleReady}>
+                    <Check size={16} /> 准备
+                  </button>
+                )
               )}
             </div>
           </div>

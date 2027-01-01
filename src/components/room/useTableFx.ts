@@ -159,7 +159,8 @@ export function useTableFx({
       clearTimeout(previous);
       timersRef.current.delete(previous);
     }
-    const ttl = item.kind === "sticker" ? 3900 : 4800;
+    // 发言气泡与表情气泡统一停留 6 秒
+    const ttl = 6000;
     const timer = setTimeout(() => {
       timersRef.current.delete(timer);
       if (bubbleTimersRef.current[playerId] === timer) delete bubbleTimersRef.current[playerId];

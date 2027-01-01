@@ -154,6 +154,7 @@ describe("俄罗斯转盘", () => {
     const created = await svc.createRoom({ type: "normal", clientId: "p_000001", name: "房主" });
     const code = created.code;
     await svc.joinRoom(code, null, "p_000002", "玩家2");
+    await svc.dispatchAction(code, "p_000002", { type: "set_ready", ready: true });
     await svc.dispatchAction(code, "p_000001", { type: "start_game" });
 
     const stored = (await store.getRoom(code))!;

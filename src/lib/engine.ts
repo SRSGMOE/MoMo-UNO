@@ -131,11 +131,20 @@ export function startGame(room: Room, config: SystemConfig, now: number, rng: ()
   if (next.players.length < cap.min || next.players.length > cap.max) {
     return { room, events, error: `${next.type === "normal" ? "普通" : "聚会"}房需要 ${cap.min}~${cap.max} 人` };
   }
+  const unready = next.players.filter((p) => p.id !== next.hostId && !p.ready);
+  if (unready.length > 0) {
+    return {
+      room,
+      events,
+      error: `还有 ${unready.length} 位玩家未准备（${unready.map((p) => p.name).join("、")}），等大家准备好再开始吧`,
+    };
+  }
 
   let deck = createDeck(next.type, rng);
   next.players.forEach((p, idx) => {
     p.seat = idx;
     p.hand = [];
+    p.ready = false;
     p.unoCalledAt = null;
     p.restrictedTurns = 0;
     for (let i = 0; i < cap.handSize; i++) {
@@ -558,14 +567,46 @@ export function challengeUno(
   return { room: next, events };
 }
 
+/** 等待开局阶段：非房主玩家切换准备状态（房主无需准备） */
+export function setReady(
+  room: Room,
+  playerId: string,
+  ready: boolean,
+  now: number,
+): { room: Room; events: GameEvent[]; error?: string } {
+  if (room.status !== "waiting") {
+    return { room, events: [], error: "牌局已开始，无法修改准备状态" };
+  }
+  const player = room.players.find((p) => p.id === playerId);
+  if (!player) return { room, events: [], error: "你不在该房间内" };
+  if (player.id === room.hostId) {
+    return { room, events: [], error: "房主无需准备，可以直接开始牌局" };
+  }
+  const next = clone(room);
+  const target = next.players.find((p) => p.id === playerId)!;
+  const nextReady = Boolean(ready);
+  if (Boolean(target.ready) === nextReady) return { room: next, events: [] };
+  target.ready = nextReady;
+  next.version += 1;
+  next.lastActivityAt = now;
+  return {
+    room: next,
+    events: [{
+      type: "ready",
+      message: nextReady ? `${target.name} 已准备` : `${target.name} 取消了准备`,
+      playerId,
+      createdAt: now,
+    }],
+  };
+}
+
 export function kickPlayer(
   room: Room,
   _config: SystemConfig,
   hostId: string,
   targetId: string,
   now: number,
-): { room: Room; events: GameEvent[]; error?: string; code?: string } {
-  if (room.hostId !== hostId) return { room, events: [], error: "只有房主可以请人出去" };
+): { room: Room; events: GameEvent[]; error?: string; code?: string } {  if (room.hostId !== hostId) return { room, events: [], error: "只有房主可以请人出去" };
   if (hostId === targetId) return { room, events: [], error: "不能踢出自己" };
   if (room.status === "playing") {
     return { room, events: [], error: "游戏进行中，不能请人出去哦~", code: "GAME_IN_PROGRESS" };
@@ -608,6 +649,7 @@ export function buildRoomSnapshot(room: Room, viewerId: string | null, config: S
     players: room.players.map((p) => ({
       id: p.id, name: p.name, avatar: p.avatar, seat: p.seat,
       cardCount: p.hand.length, score: p.score, isHost: p.id === room.hostId,
+      ready: Boolean(p.ready),
       unoCalled: p.unoCalledAt !== null, restricted: p.restrictedTurns > 0,
     })),
     currentTurnPlayerId: room.phase === "awaiting_play" ? cur?.id ?? null : null,

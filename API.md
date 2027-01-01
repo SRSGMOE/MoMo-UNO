@@ -50,7 +50,8 @@
 { type: "send_sticker"; stickerId: string }   // 仅接受全服启用的表情 ID
 { type: "kick_player"; targetId: string }     // 仅房主
 { type: "change_password"; password: string | null } // 仅房主
-{ type: "start_game" }                        // 仅房主
+{ type: "set_ready"; ready: boolean }         // 仅等待开局阶段的非房主玩家
+{ type: "start_game" }                        // 仅房主，且非房主玩家全部准备后可用
 { type: "extend_table"; extraMinutes: number } // 仅房主
 { type: "heartbeat" }
 ```

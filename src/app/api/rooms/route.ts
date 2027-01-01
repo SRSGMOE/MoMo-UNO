@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getService, jsonError, resolvePlayerId } from "@/lib/api";
+import { getService, jsonError, requirePlayerId } from "@/lib/api";
 
 export async function GET() {
   try {
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     const snap = await getService().createRoom({
       type: body.type,
       password: body.password || null,
-      clientId: await resolvePlayerId(req),
+      clientId: await requirePlayerId(req),
       name: body.name || "小玩家",
       avatar: body.avatar,
     });

@@ -28,6 +28,8 @@ export interface Player {
   restrictedTurns: number;
   /** 累计得分（加分制） */
   score: number;
+  /** 等待开局阶段是否已点击准备（房主无需准备） */
+  ready?: boolean;
   lastSeen: number;
   lastChatAt?: number;
   kicked?: boolean;
@@ -204,6 +206,7 @@ export interface RoomSnapshot {
   players: Array<{
     id: string; name: string; avatar: string; seat: number;
     cardCount: number; score: number; isHost: boolean;
+    ready: boolean;
     unoCalled: boolean; restricted: boolean;
   }>;
   currentTurnPlayerId: string | null;
@@ -244,6 +247,7 @@ export type GameAction =
   | { type: "send_sticker"; stickerId: string }
   | { type: "kick_player"; targetId: string }
   | { type: "change_password"; password: string | null }
+  | { type: "set_ready"; ready: boolean }
   | { type: "start_game" }
   | { type: "extend_table"; extraMinutes: number }
   | { type: "heartbeat" };

@@ -15,6 +15,7 @@ export interface SeatPlayerView {
   cardCount: number;
   score: number;
   isHost: boolean;
+  ready: boolean;
   unoCalled: boolean;
   restricted: boolean;
 }
@@ -150,8 +151,12 @@ export function TableSeat({
         {slot.isMe && <em>你</em>}
       </div>
 
-      {(player.unoCalled || player.restricted || unoWindow || (status === "playing" && player.cardCount === 1)) && (
+      {(player.unoCalled || player.restricted || unoWindow || (status === "playing" && player.cardCount === 1)
+        || (status === "waiting" && !player.isHost && player.ready)) && (
         <div className="seat-badges">
+          {status === "waiting" && !player.isHost && player.ready && (
+            <span className="seat-badge badge-ready">已准备</span>
+          )}
           {player.unoCalled && <span className="seat-badge badge-uno">UNO</span>}
           {!player.unoCalled && status === "playing" && player.cardCount === 1 && (
             <span className="seat-badge badge-danger">1 张</span>

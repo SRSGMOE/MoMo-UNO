@@ -5,7 +5,7 @@ import { hashPassword, sanitizeUser, verifyPassword, verifyTotp, createSessionTo
 import { getAdminTotpSecret, getSessionSecret } from "./env";
 import {
   advanceTurn, applyTimeout, buildRoomSnapshot, callUno, challengeUno,
-  dismissRoulette, drawCard, kickPlayer, playCard, spinRoulette, startGame as engineStartGame,
+  dismissRoulette, drawCard, kickPlayer, playCard, setReady, spinRoulette, startGame as engineStartGame,
 } from "./engine";
 import { getStore, type DataStore } from "./store";
 import { getMailStatus, sendMail } from "./mailer";
@@ -371,7 +371,7 @@ export class UnoService {
         phase: "idle",
         players: [{
           id: user.id, name: user.nickname, avatar: user.avatar, seat: 0,
-          hand: [], unoCalledAt: null, restrictedTurns: 0, score: 0, lastSeen: now,
+          hand: [], unoCalledAt: null, restrictedTurns: 0, score: 0, ready: false, lastSeen: now,
         }],
         deck: [], discard: [], currentTurnIndex: 0, direction: 1, pendingColor: null,
         turnDeadlineMs: null, turnDurationSec: config.normalTurnSeconds, unoWindow: null, roulette: null,
@@ -407,7 +407,7 @@ export class UnoService {
         if (room.status === "playing") throw new ServiceError("牌局已开始，暂不支持中途加入", "GAME_STARTED", 403);
         room.players.push({
           id: user.id, name: user.nickname, avatar: user.avatar, seat: room.players.length,
-          hand: [], unoCalledAt: null, restrictedTurns: 0, score: 0, lastSeen: Date.now(),
+          hand: [], unoCalledAt: null, restrictedTurns: 0, score: 0, ready: false, lastSeen: Date.now(),
         });
         room.version += 1;
       }
@@ -546,6 +546,12 @@ export class UnoService {
         case "start_game": {
           if (current.hostId !== clientId) throw new ServiceError("只有房主可以开始牌局", "FORBIDDEN", 403);
           const res = engineStartGame(current, config, now);
+          if (res.error) throw new ServiceError(res.error);
+          current = res.room; events = res.events;
+          break;
+        }
+        case "set_ready": {
+          const res = setReady(current, clientId, Boolean(action.ready), now);
           if (res.error) throw new ServiceError(res.error);
           current = res.room; events = res.events;
           break;

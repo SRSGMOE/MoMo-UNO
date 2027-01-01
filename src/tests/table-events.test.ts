@@ -54,6 +54,7 @@ describe("牌桌动画事件流", () => {
     const code = snap.code;
     const host = "p_000001";
     await svc.joinRoom(code, null, "p_000002", "玩家2");
+    await svc.dispatchAction(code, "p_000002", { type: "set_ready", ready: true });
     await svc.dispatchAction(code, host, { type: "start_game" });
     const before = await svc.getSnapshot(code, host);
     expect(before.recentEvents.some((e) => e.type === "start")).toBe(true);
@@ -75,6 +76,7 @@ describe("牌桌动画事件流", () => {
     const snap = await svc.createRoom({ type: "normal", clientId: "p_000001", name: "房主" });
     const code = snap.code;
     await svc.joinRoom(code, null, "p_000002", "玩家2");
+    await svc.dispatchAction(code, "p_000002", { type: "set_ready", ready: true });
     await svc.dispatchAction(code, "p_000001", { type: "start_game" });
     const room = await store.getRoom(code);
     expect(room).toBeTruthy();

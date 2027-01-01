@@ -8,7 +8,7 @@ export function makeCard(color: CardColor, value: CardValue, id?: string): Card 
 export function makePlayer(id: string, name = id, hand: Card[] = []): Player {
   return {
     id, name, avatar: "🌸", seat: 0, hand,
-    unoCalledAt: null, restrictedTurns: 0, score: 0, lastSeen: 0,
+    unoCalledAt: null, restrictedTurns: 0, score: 0, ready: true, lastSeen: 0,
   };
 }
 

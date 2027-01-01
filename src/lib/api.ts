@@ -52,6 +52,21 @@ export async function resolvePlayerId(req: Request): Promise<string> {
   return getClientId(req);
 }
 
+/** 要求必须已登录注册账号（创建 / 加入房间等操作） */
+export async function requirePlayerId(req: Request): Promise<string> {
+  const sessionId = getPlayerSessionId(req);
+  if (sessionId) {
+    const user = await getStore().getUser(sessionId);
+    if (user && user.role === "player") {
+      if (user.status === "banned") {
+        throw new ServiceError(`账号已被封禁：${user.banReason || "请联系管理员"}`, "USER_BANNED", 403);
+      }
+      return user.id;
+    }
+  }
+  throw new ServiceError("请先登录账号", "LOGIN_REQUIRED", 401);
+}
+
 /** 与 resolvePlayerId 相同，但允许无身份（用于只读快照） */
 export async function resolvePlayerIdOptional(req: Request): Promise<string | null> {
   const sessionId = getPlayerSessionId(req);

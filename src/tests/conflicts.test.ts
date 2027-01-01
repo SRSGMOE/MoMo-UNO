@@ -69,6 +69,8 @@ describe("规则冲突与边界审计", () => {
     const snap = await svc.createRoom({ type: "normal", clientId: "p_000001", name: "房主" });
     await svc.joinRoom(snap.code, null, "p_000002", "玩家2");
     await svc.joinRoom(snap.code, null, "p_000003", "玩家3");
+    await svc.dispatchAction(snap.code, "p_000002", { type: "set_ready", ready: true });
+    await svc.dispatchAction(snap.code, "p_000003", { type: "set_ready", ready: true });
 
     await svc.dispatchAction(snap.code, "p_000001", { type: "start_game" });
     await expect(svc.dispatchAction(snap.code, "p_000001", { type: "kick_player", targetId: "p_000002" }))
@@ -96,6 +98,34 @@ describe("规则冲突与边界审计", () => {
       .rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(svc.dispatchAction(snap.code, "p_000002", { type: "extend_table", extraMinutes: 30 }))
       .rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("等待开局需非房主玩家准备：未全部准备时房主不能开局，准备后可以开局并重置准备状态", async () => {
+    const snap = await svc.createRoom({ type: "normal", clientId: "p_000001", name: "房主" });
+    await svc.joinRoom(snap.code, null, "p_000002", "玩家2");
+
+    // 新加入的非房主默认未准备，房主开局被拒绝
+    const waiting = await svc.getSnapshot(snap.code, "p_000002");
+    expect(waiting.players.find((p) => p.id === "p_000002")?.ready).toBe(false);
+    await expect(svc.dispatchAction(snap.code, "p_000001", { type: "start_game" }))
+      .rejects.toThrow("未准备");
+
+    // 房主不能替自己切换准备
+    await expect(svc.dispatchAction(snap.code, "p_000001", { type: "set_ready", ready: true }))
+      .rejects.toThrow("房主无需准备");
+
+    // 非房主准备后房主可以开局，开局后准备状态清空
+    const readyRes = await svc.dispatchAction(snap.code, "p_000002", { type: "set_ready", ready: true });
+    expect(readyRes.ok).toBe(true);
+    expect((await svc.getSnapshot(snap.code, "p_000001")).players.find((p) => p.id === "p_000002")?.ready).toBe(true);
+    await expect(svc.dispatchAction(snap.code, "p_000001", { type: "start_game" })).resolves.toMatchObject({ ok: true });
+    const started = await svc.getSnapshot(snap.code, "p_000002");
+    expect(started.status).toBe("playing");
+    expect(started.players.every((p) => p.ready === false)).toBe(true);
+
+    // 牌局进行中不能再修改准备状态
+    await expect(svc.dispatchAction(snap.code, "p_000002", { type: "set_ready", ready: false }))
+      .rejects.toThrow("牌局已开始");
   });
 
   it("UNO 拍键时间点晚于窗口截止时视为未拍，审判判定出牌者罚摸", () => {

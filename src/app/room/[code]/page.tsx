@@ -4,14 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
-  ArrowLeft, Copy, LogOut, MessageCircle, Play, ShieldAlert, SkipForward, Smile, UserX,
+  BookOpen, Copy, Link2, LogOut, MessageCircle, Play, ShieldAlert, SkipForward, Smile, UserX,
 } from "lucide-react";
 import { Mascot } from "@/components/Mascot";
 import { COLOR_HEX, UnoCard } from "@/components/UnoCard";
 import { ChatDock } from "@/components/room/ChatDock";
+import { HandZone } from "@/components/room/HandZone";
 import { RouletteWheel } from "@/components/room/RouletteWheel";
+import { RulesModal } from "@/components/room/RulesModal";
 import { TableStage } from "@/components/room/TableStage";
-import { cardFullLabel, cardShortLabel, colorText } from "@/components/room/table-fx";
+import { cardFullLabel, colorText } from "@/components/room/table-fx";
 import { useTableFx } from "@/components/room/useTableFx";
 import { apiFetch, ApiError, getClientId, getProfile, wsUrl } from "@/lib/client";
 import { canPlay } from "@/lib/engine";
@@ -45,6 +47,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [pendingWild, setPendingWild] = useState<string | null>(null);
   const [dock, setDock] = useState<"none" | "chat" | "stickers">("none");
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [chatText, setChatText] = useState("");
   const [spinBusy, setSpinBusy] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -249,6 +252,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       if (e.key !== "Escape") return;
       setDock((d) => (d === "none" ? d : "none"));
       setPendingWild(null);
+      setRulesOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -332,10 +336,40 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     void send({ type: "dismiss_roulette" });
   }, [send]);
 
+  const copyText = useCallback(async (text: string, okMessage: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand("copy");
+        document.body.removeChild(area);
+      }
+      setNotice(okMessage);
+    } catch {
+      setNotice("复制失败，请手动复制");
+    }
+  }, []);
+
   const handleShare = () => {
-    void navigator.clipboard?.writeText(window.location.href);
-    setNotice("房间链接已复制，快分享给朋友吧！");
+    void copyText(window.location.href, "房间链接已复制，快分享给朋友吧！");
   };
+
+  const handleCopyCode = () => {
+    if (!snap) return;
+    void copyText(snap.code, `房号 ${snap.code} 已复制`);
+  };
+
+  const handleToggleReady = useCallback(() => {
+    if (!snap || snap.myId === snap.hostId) return;
+    const me = snap.players.find((p) => p.id === snap.myId);
+    void send({ type: "set_ready", ready: !(me?.ready ?? false) });
+  }, [snap, send]);
 
   const handlePassword = () => {
     if (!snap) return;
@@ -440,15 +474,18 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     <main className="table-page mx-auto flex w-full max-w-[1180px] flex-col">
       <header className="room-topbar">
         <div className="room-topbar-left">
-          <Link href="/" className="btn-soft room-top-btn" aria-label="返回大厅">
-            <ArrowLeft size={14} /><span className="hidden sm:inline">大厅</span>
-          </Link>
           <div className="room-code-chip">
             <span className="room-code-text">{snap.code}</span>
             <span className={clsx("tag-cute", snap.type === "party" ? "bg-grape-soft text-ink" : "bg-mint-soft text-ink")}>
               {snap.type === "party" ? "聚会房" : "普通房"} {snap.playerCount}/{snap.maxPlayers}
             </span>
           </div>
+          <button type="button" className="btn-soft room-top-btn" onClick={handleCopyCode} aria-label="复制房号" title="复制房号">
+            <Copy size={14} /><span className="hidden sm:inline">复制房号</span>
+          </button>
+          <button type="button" className="btn-soft room-top-btn" onClick={handleShare} aria-label="复制链接" title="复制链接">
+            <Link2 size={14} /><span className="hidden sm:inline">复制链接</span>
+          </button>
           <span
             className={clsx("tag-cute ws-pill", wsState === "online" ? "bg-mint-soft" : "bg-lemon-soft")}
             title="与服务器的同步方式"
@@ -458,10 +495,10 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
           </span>
         </div>
         <div className="room-topbar-right">
-          <button type="button" className="btn-soft room-top-btn" onClick={handleShare}>
-            <Copy size={14} /><span className="hidden sm:inline">分享</span>
+          <button type="button" className="btn-soft room-top-btn" onClick={() => setRulesOpen(true)} aria-label="游戏规则" title="游戏规则">
+            <BookOpen size={14} /><span className="hidden sm:inline">游戏规则</span>
           </button>
-          <button type="button" className="btn-soft room-top-btn" onClick={() => void handleLeave()}>
+          <button type="button" className="btn-soft room-top-btn" onClick={() => void handleLeave()} aria-label="离开" title="离开">
             <LogOut size={14} /><span className="hidden sm:inline">离开</span>
           </button>
         </div>
@@ -481,6 +518,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
         deckWiggle={fx.deckWiggle}
         canKick={isHost}
         onStart={() => void send({ type: "start_game" })}
+        onToggleReady={handleToggleReady}
         onCopy={handleShare}
         onPassword={handlePassword}
         onDraw={handleDraw}
@@ -504,36 +542,33 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
             className={clsx("table-btn btn-play", selectedCard && "is-ready")}
             disabled={!selectedCard}
             onClick={handlePlaySelected}
+            aria-label="出牌"
+            title={selectedCard ? `出牌：${cardFullLabel(selectedCard)}` : "出牌"}
           >
             <Play size={18} />
-            <span className="tb-text">
-              <b>出牌</b>
-              <i>{selectedCard ? cardShortLabel(selectedCard) : "先选一张牌"}</i>
-            </span>
+            <span className="tb-text"><b>出牌</b></span>
           </button>
           <button
             type="button"
             className="table-btn btn-skip"
             disabled={!myTurn}
             onClick={handleDraw}
+            aria-label="跳过：摸 1 张结束回合"
+            title="跳过：摸 1 张结束回合"
           >
             <SkipForward size={18} />
-            <span className="tb-text">
-              <b>跳过</b>
-              <i>摸 1 张结束回合</i>
-            </span>
+            <span className="tb-text"><b>跳过</b></span>
           </button>
           <button
             type="button"
             className={clsx("table-btn btn-uno", `is-${unoBtn.state}`)}
             disabled={!unoBtn.onClick}
             onClick={unoBtn.onClick}
+            aria-label={`${unoBtn.main}：${unoBtn.sub}`}
+            title={unoBtn.sub}
           >
             <ShieldAlert size={18} />
-            <span className="tb-text">
-              <b>{unoBtn.main}</b>
-              <i>{unoBtn.sub}</i>
-            </span>
+            <span className="tb-text"><b>{unoBtn.main}</b></span>
           </button>
           </div>
         </div>
@@ -560,31 +595,16 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
           </button>
         </div>
 
-        <section className="hand-zone" aria-label="我的手牌">
-        <div key={fx.dealSignal} className="hand-tray">
-          {snap.myHand.length === 0 ? (
-            <span className="hand-empty">
-              {snap.status === "waiting" ? "发牌后手牌会出现在这里 ~" : "没有手牌"}
-            </span>
-          ) : (
-            snap.myHand.map((card) => {
-              const canPlayThis = playableHand.has(card.id);
-              return (
-                <UnoCard
-                  key={card.id}
-                  card={card}
-                  size="hand"
-                  playable={canPlayThis}
-                  locked={myTurn && !canPlayThis}
-                  selected={selectedCard?.id === card.id}
-                  onClick={canPlayThis ? () => selectCard(card.id) : undefined}
-                  onDoubleClick={canPlayThis ? () => quickPlay(card.id) : undefined}
-                />
-              );
-            })
-          )}
-        </div>
-        </section>
+        <HandZone
+          hand={snap.myHand}
+          playableHand={playableHand}
+          myTurn={myTurn}
+          selectedCardId={selectedCard?.id ?? null}
+          status={snap.status}
+          dealSignal={fx.dealSignal}
+          onSelect={selectCard}
+          onQuickPlay={quickPlay}
+        />
 
         {dock === "chat" && (
           <ChatDock
@@ -615,6 +635,8 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       </TableStage>
 
       {notice && <div className="room-toast" role="status" aria-live="polite">{notice}</div>}
+
+      {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
 
       {/* 命运转盘：只有被选中的玩家弹出转盘与开始按钮 */}
       {roulette && rouletteMine && (
