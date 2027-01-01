@@ -519,6 +519,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
         canKick={isHost}
         onStart={() => void send({ type: "start_game" })}
         onToggleReady={handleToggleReady}
+        onCopyCode={handleCopyCode}
         onCopy={handleShare}
         onPassword={handlePassword}
         onDraw={handleDraw}

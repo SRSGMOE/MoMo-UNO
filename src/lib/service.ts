@@ -723,7 +723,7 @@ export class UnoService {
       id: existing?.id ?? "u_" + nowId().slice(0, 12),
       username,
       nickname: String(input.nickname ?? existing?.nickname ?? username).trim().slice(0, 16) || username,
-      avatar: input.avatar && AVATARS.includes(input.avatar) ? input.avatar : existing?.avatar ?? "🌸",
+      avatar: input.avatar && AVATARS.includes(input.avatar) ? input.avatar : existing?.avatar ?? AVATARS[0],
       email: input.email !== undefined ? String(input.email).trim().slice(0, 120) || undefined : existing?.email,
       role: input.role ?? existing?.role ?? "player",
       status: input.status ?? existing?.status ?? "active",

@@ -20,6 +20,11 @@ const baseRegister = {
 };
 
 describe("大厅注册账号与状态栏", () => {
+  it("内置头像为指定的 12 个 emoji", () => {
+    expect(AVATARS).toEqual(["🐯", "🐱", "🐶", "🐣", "🐵", "🐷", "🍭", "🍔", "🍉", "🍓", "🤡", "😈"]);
+    expect(new Set(AVATARS).size).toBe(12);
+  });
+
   it("注册成功：默认随机英文昵称与系统头像，可登录且密码哈希不下发", async () => {
     const user = await svc.register(baseRegister);
     expect(user.username).toBe("alice_01");
@@ -60,13 +65,13 @@ describe("大厅注册账号与状态栏", () => {
   });
 
   it("我的信息：仅允许修改昵称与系统自带头像，未登录不能修改", async () => {
-    const user = await svc.register({ ...baseRegister, nickname: "Ace", avatar: "🐼" });
+    const user = await svc.register({ ...baseRegister, nickname: "Ace", avatar: "🐯" });
     expect(user.nickname).toBe("Ace");
-    expect(user.avatar).toBe("🐼");
+    expect(user.avatar).toBe("🐯");
 
-    const updated = await svc.updatePlayerProfile(user.id, { nickname: "NewName", avatar: "🦊" });
+    const updated = await svc.updatePlayerProfile(user.id, { nickname: "NewName", avatar: "🐱" });
     expect(updated.nickname).toBe("NewName");
-    expect(updated.avatar).toBe("🦊");
+    expect(updated.avatar).toBe("🐱");
 
     await expect(svc.updatePlayerProfile(user.id, { avatar: "http://evil/a.png" }))
       .rejects.toMatchObject({ code: "INVALID_AVATAR" });

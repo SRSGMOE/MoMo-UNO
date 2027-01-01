@@ -19,6 +19,33 @@ describe("规则引擎", () => {
     r2.room.players.forEach((p) => expect(p.hand).toHaveLength(5));
   });
 
+  it("每次开启新牌局都会随机重新分配一次座位，seat 序号随新顺序重排", () => {
+    const makeWaiting = () => makeRoom({
+      type: "normal",
+      status: "waiting",
+      players: ["p1", "p2", "p3", "p4"].map((id) => makePlayer(id, id)),
+    });
+    // rng=0 触发最充分的交换，rng 接近 1 保持原顺序：两种随机序列应得到不同座位
+    const shuffled = startGame(makeWaiting(), DEFAULT_CONFIG, NOW, () => 0);
+    const original = startGame(makeWaiting(), DEFAULT_CONFIG, NOW, () => 0.999);
+    expect(shuffled.error).toBeUndefined();
+    expect(original.error).toBeUndefined();
+    const orderA = shuffled.room.players.map((p) => p.id);
+    const orderB = original.room.players.map((p) => p.id);
+    expect(orderA.slice().sort()).toEqual(["p1", "p2", "p3", "p4"]);
+    expect(orderB).toEqual(["p1", "p2", "p3", "p4"]);
+    expect(orderA).not.toEqual(orderB);
+    shuffled.room.players.forEach((p, idx) => expect(p.seat).toBe(idx));
+    original.room.players.forEach((p, idx) => expect(p.seat).toBe(idx));
+    // 先手为洗牌后的第一个座位
+    expect(shuffled.room.currentTurnIndex).toBe(0);
+    // 每次开局都重新随机：再开一局（同样是新鲜房间）不保证与上一局同序
+    const again = startGame(makeWaiting(), DEFAULT_CONFIG, NOW, () => 0);
+    expect(again.room.players.map((p) => p.id)).toEqual(orderA);
+    const diff = startGame(makeWaiting(), DEFAULT_CONFIG, NOW, () => 0.3);
+    expect(diff.room.players.map((p) => p.id)).not.toEqual(orderA);
+  });
+
   it("普通房少于 2 人不能开局；聚会房多于 4 人不能按普通房开局", () => {
     const solo = makeRoom({ players: [makePlayer("p1")], status: "waiting" });
     expect(startGame(solo, DEFAULT_CONFIG, NOW).error).toContain("2~4 人");

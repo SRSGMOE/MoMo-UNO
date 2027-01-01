@@ -123,6 +123,20 @@ export function advanceTurn(room: Room, config: SystemConfig, now: number, skipC
   if (p) pushEvent(events, "turn", `轮到 ${p.name} 出牌（${room.turnDurationSec} 秒）`, p.id, now);
 }
 
+/**
+ * 随机重排玩家座位顺序（Fisher–Yates），并依次写入新的 seat 序号。
+ * 每次开启新牌局调用一次，让所有玩家的座位都重新随机。
+ */
+export function shuffleSeats<T extends { seat: number }>(players: T[], rng: () => number = Math.random): T[] {
+  const shuffled = players.slice();
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  shuffled.forEach((p, idx) => { p.seat = idx; });
+  return shuffled;
+}
+
 export function startGame(room: Room, config: SystemConfig, now: number, rng: () => number = Math.random): { room: Room; events: GameEvent[]; error?: string } {
   const next = clone(room);
   const events: GameEvent[] = [];
@@ -139,6 +153,9 @@ export function startGame(room: Room, config: SystemConfig, now: number, rng: ()
       error: `还有 ${unready.length} 位玩家未准备（${unready.map((p) => p.name).join("、")}），等大家准备好再开始吧`,
     };
   }
+
+  // 每一局开局都随机打乱一次座位顺序（同时决定先手玩家）
+  next.players = shuffleSeats(next.players, rng);
 
   let deck = createDeck(next.type, rng);
   next.players.forEach((p, idx) => {

@@ -41,14 +41,14 @@ export function ChatDock({
   return (
     <div
       className={clsx("chat-dock", mode === "stickers" && "is-stickers")}
+      data-mode={mode}
       role="dialog"
-      aria-label={mode === "chat" ? "聊天输入" : "全服表情包选择"}
+      aria-label={mode === "chat" ? "聊天输入" : "表情"}
     >
+      <i className="chat-dock-tail" aria-hidden="true" />
       <div className="chat-dock-head">
-        <span className="chat-dock-title">{mode === "chat" ? "聊天" : "全服表情包"}</span>
-        <span className="chat-dock-tip">
-          {mode === "chat" ? "回车发送 · Esc 收起" : "点击表情直接发送到牌桌"}
-        </span>
+        <span className="chat-dock-title">{mode === "chat" ? "聊天" : "表情"}</span>
+        {mode === "chat" && <span className="chat-dock-tip">回车发送 · Esc 收起</span>}
         <button type="button" className="chat-dock-close" onClick={onClose} aria-label="收起面板">
           <X size={15} />
         </button>

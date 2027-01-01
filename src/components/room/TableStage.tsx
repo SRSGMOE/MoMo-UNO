@@ -2,13 +2,13 @@
 
 import { useMemo, type CSSProperties, type ReactNode, type RefObject } from "react";
 import clsx from "clsx";
-import { Check, Copy, Lock, Play, PlusCircle, Sparkles } from "lucide-react";
+import { Check, Copy, Link2, Lock, Play, PlusCircle, Sparkles } from "lucide-react";
 import type { Card, CardColor, PersonalSnapshot } from "@/lib/types";
 import { CardBack, COLOR_HEX, UnoCard } from "@/components/UnoCard";
 import { Mascot } from "@/components/Mascot";
 import { FxLayer } from "./FxLayer";
 import { TableSeat } from "./TableSeat";
-import { cardFullLabel, layoutSeats, type SeatSlot } from "./table-fx";
+import { cardFullLabel, layoutFixedSeats, layoutSeats, type SeatSlot } from "./table-fx";
 import type { BubbleItem, FxBanner, FxVisual, SeatEffect } from "./useTableFx";
 
 function sx(vars: Record<string, string | number>): CSSProperties {
@@ -72,6 +72,7 @@ export function TableStage({
   canKick,
   onStart,
   onToggleReady,
+  onCopyCode,
   onCopy,
   onPassword,
   onDraw,
@@ -93,6 +94,7 @@ export function TableStage({
   canKick: boolean;
   onStart: () => void;
   onToggleReady: () => void;
+  onCopyCode: () => void;
   onCopy: () => void;
   onPassword: () => void;
   onDraw: () => void;
@@ -101,10 +103,11 @@ export function TableStage({
   /** 桌布上的操作区：出牌 / 跳过 / UNO 按钮行、表情 / 发言、手牌区、聊天与表情面板 */
   children?: ReactNode;
 }) {
-  const slots = useMemo(
-    () => layoutSeats(snap.players.map((p) => p.id), snap.myId),
-    [snap.players, snap.myId],
-  );
+  const slots = useMemo(() => {
+    const ids = snap.players.map((p) => p.id);
+    // 普通四人桌：固定 4 个座位槽，空位保留；聚会房 5~8 人沿用自适应弧线排布
+    return snap.maxPlayers <= 4 ? layoutFixedSeats(ids, snap.myId, 4) : layoutSeats(ids, snap.myId);
+  }, [snap.players, snap.myId, snap.maxPlayers]);
   const playerById = useMemo(() => new Map(snap.players.map((p) => [p.id, p])), [snap.players]);
   const myTurn = Boolean(snap.myId && snap.currentTurnPlayerId === snap.myId && snap.status === "playing");
   const isHost = snap.myId === snap.hostId;
@@ -226,7 +229,21 @@ export function TableStage({
 
       {slots.map((slot) => {
         const player = playerById.get(slot.playerId);
-        if (!player) return null;
+        if (!player) {
+          // 固定四人桌的空位占位：位置保留，等待新玩家加入
+          return (
+            <div
+              key={`empty-seat-${slot.orderIndex}`}
+              className="table-seat is-empty-seat"
+              style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
+              data-order={slot.orderIndex}
+              aria-hidden="true"
+            >
+              <div className="seat-empty-avatar">＋</div>
+              <div className="seat-empty-name">空位</div>
+            </div>
+          );
+        }
         return (
           <TableSeat
             key={slot.playerId}
@@ -251,8 +268,17 @@ export function TableStage({
 
       {snap.status === "waiting" && (
         <div className="stage-overlay">
-          <div className="stage-card waiting-card panel-cute">
-            <div className="waiting-code-row">
+            <div className="stage-card waiting-card panel-cute">
+              <button
+                type="button"
+                className="btn-soft waiting-copy-code"
+                onClick={onCopyCode}
+                aria-label="复制房号"
+                title="复制房号"
+              >
+                <Copy size={13} /> 复制房号
+              </button>
+              <div className="waiting-code-row">
               <span className="waiting-code">{snap.code}</span>
               <span className={clsx("tag-cute", snap.type === "party" ? "bg-grape-soft" : "bg-mint-soft")}>
                 {snap.type === "party" ? "聚会房 5~8 人" : "普通房 2~4 人"}
@@ -288,14 +314,14 @@ export function TableStage({
               ))}
             </div>
             <div className="waiting-actions">
-              <button type="button" className="btn-soft text-xs" onClick={onCopy}>
-                <Copy size={14} /> 复制邀请链接
-              </button>
               {isHost && (
                 <button type="button" className="btn-soft text-xs" onClick={onPassword}>
-                  <Lock size={14} /> {snap.hasPassword ? "修改/取消密码" : "设置密码"}
+                  <Lock size={14} /> {snap.hasPassword ? "修改密码" : "设置密码"}
                 </button>
               )}
+              <button type="button" className="btn-soft text-xs" onClick={onCopy}>
+                <Link2 size={14} /> 邀请链接
+              </button>
               {isHost ? (
                 <button
                   type="button"

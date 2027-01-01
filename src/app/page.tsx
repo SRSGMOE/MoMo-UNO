@@ -61,6 +61,7 @@ export default function HomePage() {
   const [resetCodeCooldown, setResetCodeCooldown] = useState(0);
 
   const [profileNotice, setProfileNotice] = useState("");
+  const [lobbyNotice, setLobbyNotice] = useState("");
 
   // 已登录资料编辑
   const [editNickname, setEditNickname] = useState("");
@@ -108,8 +109,8 @@ export default function HomePage() {
     })();
     void loadStats();
     void loadConfig();
-    // 在线桌数 / 在线人数每分钟刷新一次
-    const timer = setInterval(loadStats, 60_000);
+    // 在线桌数 / 在线人数每 5 分钟刷新一次
+    const timer = setInterval(loadStats, 5 * 60_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -147,6 +148,11 @@ export default function HomePage() {
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kickedNotice, modal]);
+
+  const showLobbyNotice = (message: string) => {
+    setLobbyNotice(message);
+    window.setTimeout(() => setLobbyNotice((v) => (v === message ? "" : v)), 3200);
+  };
 
   const closeModal = () => {
     setModal(null);
@@ -237,7 +243,9 @@ export default function HomePage() {
       });
       applyAuthUser(res.user);
       setLoginPassword("");
-      setProfileNotice("登录成功，欢迎回来！");
+      setAuthTab("login");
+      closeModal();
+      showLobbyNotice("登录成功，欢迎回来！");
     } catch (err) {
       setModalError((err as Error).message);
     } finally {
@@ -277,7 +285,10 @@ export default function HomePage() {
       setRegConfirm("");
       setRegCode("");
       setRegCodeMsg("");
-      setProfileNotice("注册成功，已自动登录！");
+      setRegCodeCooldown(0);
+      setAuthTab("login");
+      closeModal();
+      showLobbyNotice("注册成功，已自动登录！");
     } catch (err) {
       setModalError((err as Error).message);
     } finally {
@@ -414,7 +425,8 @@ export default function HomePage() {
     setEditAvatar(AVATARS[0]);
     setProfileNotice("");
     setBusy(false);
-    setModal(null);
+    closeModal();
+    showLobbyNotice("已退出登录");
   };
 
   const profilePayload = () => {
@@ -489,7 +501,13 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* 状态栏：在线桌数 / 在线人数（每分钟刷新一次） */}
+      {lobbyNotice && (
+        <div role="status" className="mb-4 rounded-3xl border-2 border-white bg-mint-soft px-5 py-2.5 text-center text-sm font-black text-ink shadow-card">
+          {lobbyNotice}
+        </div>
+      )}
+
+      {/* 状态栏：在线桌数 / 在线人数（每 5 分钟刷新一次） */}
       <section className="lobby-status panel-cute mb-6 flex flex-wrap items-center justify-center gap-x-7 gap-y-2 px-5 py-3 text-sm font-black" aria-label="在线状态">
         <span className="inline-flex items-center gap-2">
           <span className="grid h-8 w-8 place-items-center rounded-full bg-mint-soft text-ink"><Users size={16} /></span>
@@ -500,7 +518,7 @@ export default function HomePage() {
           <span className="grid h-8 w-8 place-items-center rounded-full bg-sky-soft text-ink"><User size={16} /></span>
           在线人数 <b className="text-sakura">{stats ? stats.onlinePlayers : "--"}</b>
         </span>
-        <span className="w-full text-center text-[11px] font-bold text-ink-soft sm:w-auto">每分钟刷新一次</span>
+        <span className="w-full text-center text-[11px] font-bold text-ink-soft sm:w-auto">每 5 分钟刷新一次</span>
       </section>
 
       {config?.announcement && (

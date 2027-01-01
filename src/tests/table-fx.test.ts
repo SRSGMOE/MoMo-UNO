@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameEvent } from "@/lib/types";
-import { buildFxBundles, cardShortLabel, isFxEvent, layoutSeats } from "@/components/room/table-fx";
+import { buildFxBundles, cardShortLabel, isFxEvent, layoutFixedSeats, layoutSeats } from "@/components/room/table-fx";
 import { makeCard } from "./helpers";
 
 const T = 1_000_000;
@@ -160,5 +160,32 @@ describe("座位与气泡方位布局", () => {
     expect(seats[2].bubbleSide).toBe("left");
     const two = layoutSeats(["a", "b"], "a");
     expect(two[1]).toMatchObject({ playerId: "b", x: 50, y: 12, bubbleSide: "right" });
+  });
+
+  it("固定四人桌：无论 2/3/4 人都保留 4 个固定槽位，空位留白且已有玩家位置不变", () => {
+    const four = layoutFixedSeats(["a", "b", "c", "d"], "a");
+    expect(four).toHaveLength(4);
+    expect(four.map((s) => s.playerId)).toEqual(["a", "b", "c", "d"]);
+    expect(four[0]).toMatchObject({ playerId: "a", x: 14, y: 79, isMe: true, bubbleSide: "above" });
+    expect(four[1]).toMatchObject({ playerId: "b", x: 18.9, y: 26.1, bubbleSide: "right" });
+    expect(four[2]).toMatchObject({ playerId: "c", x: 50, y: 12, bubbleSide: "right" });
+    expect(four[3]).toMatchObject({ playerId: "d", x: 87.6, y: 40.4, bubbleSide: "left" });
+
+    const two = layoutFixedSeats(["a", "b"], "a");
+    expect(two.map((s) => s.playerId)).toEqual(["a", "b", "", ""]);
+    expect(two.map((s) => [s.x, s.y])).toEqual(four.map((s) => [s.x, s.y]));
+
+    const three = layoutFixedSeats(["a", "b", "c"], "a");
+    expect(three.map((s) => s.playerId)).toEqual(["a", "b", "c", ""]);
+    // 新人加入补上第四个空位时，前三位玩家坐标完全不变
+    expect(three.slice(0, 3).map((s) => [s.x, s.y])).toEqual(four.slice(0, 3).map((s) => [s.x, s.y]));
+
+    // 以其他玩家视角：自己仍固定在左下，未占用的槽位保留（不压缩重排）
+    const fromB = layoutFixedSeats(["a", "b"], "b");
+    expect(fromB[0]).toMatchObject({ playerId: "b", isMe: true });
+    expect(fromB.map((s) => s.playerId)).toEqual(["b", "", "", "a"]);
+    const fromC = layoutFixedSeats(["a", "b", "c"], "c");
+    expect(fromC[0]).toMatchObject({ playerId: "c", isMe: true });
+    expect(fromC.map((s) => s.playerId)).toEqual(["c", "", "a", "b"]);
   });
 });

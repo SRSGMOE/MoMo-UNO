@@ -159,7 +159,10 @@ describe("俄罗斯转盘", () => {
 
     const stored = (await store.getRoom(code))!;
     stored.discard[stored.discard.length - 1] = makeCard("red", "5", "svc-top");
-    stored.players[0].hand = [makeCard("red", "roulette", "svc-rl"), makeCard("blue", "1", "svc-b1")];
+    // 开局座位随机：把回合固定到 p_000001（2 人局下一位必然是其对手 p_000002）
+    const p1Idx = stored.players.findIndex((p) => p.id === "p_000001");
+    stored.currentTurnIndex = p1Idx;
+    stored.players[p1Idx].hand = [makeCard("red", "roulette", "svc-rl"), makeCard("blue", "1", "svc-b1")];
     await store.saveRoom(stored);
 
     const played = await svc.dispatchAction(code, "p_000001", { type: "play_card", cardId: "svc-rl" });

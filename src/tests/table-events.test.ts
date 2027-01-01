@@ -58,13 +58,16 @@ describe("牌桌动画事件流", () => {
     await svc.dispatchAction(code, host, { type: "start_game" });
     const before = await svc.getSnapshot(code, host);
     expect(before.recentEvents.some((e) => e.type === "start")).toBe(true);
+    // 开局座位随机，由当前回合玩家执行摸牌
+    const firstId = before.currentTurnPlayerId!;
+    expect(firstId).toBeTruthy();
 
-    const res = await svc.dispatchAction(code, host, { type: "draw_card" });
+    const res = await svc.dispatchAction(code, firstId, { type: "draw_card" });
     expect(res.ok).toBe(true);
     const emitted = res.events ?? [];
     expect(emitted.every((e) => typeof e.id === "string" && e.id.length > 0)).toBe(true);
     const drawEvent = emitted.find((e) => e.type === "draw");
-    expect(drawEvent).toMatchObject({ playerId: host, amount: 1 });
+    expect(drawEvent).toMatchObject({ playerId: firstId, amount: 1 });
 
     const after = await svc.getSnapshot(code, host);
     const ids = after.recentEvents.map((e) => e.id);
@@ -80,12 +83,13 @@ describe("牌桌动画事件流", () => {
     await svc.dispatchAction(code, "p_000001", { type: "start_game" });
     const room = await store.getRoom(code);
     expect(room).toBeTruthy();
+    const firstId = room!.players[room!.currentTurnIndex].id;
     room!.turnDeadlineMs = Date.now() - 500;
     await store.saveRoom(room!);
 
     const view = await svc.getSnapshot(code, "p_000001");
     const timeout = view.recentEvents.find((e) => e.type === "timeout");
-    expect(timeout).toMatchObject({ playerId: "p_000001", amount: 1 });
+    expect(timeout).toMatchObject({ playerId: firstId, amount: 1 });
     expect(typeof timeout?.id).toBe("string");
   });
 

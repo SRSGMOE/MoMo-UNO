@@ -239,3 +239,46 @@ export function layoutSeats(playerIds: string[], myId: string): SeatSlot[] {
     };
   });
 }
+
+/** 固定四人桌的对手槽位角度：左上、正上、右中（与 4 人桌一致） */
+const FIXED_FOUR_ANGLES = [215, 270, 352];
+
+/**
+ * 固定座位数布局（普通四人桌使用）：始终返回 seatCount 个固定槽位。
+ * 无论当前是 2 / 3 / 4 人，槽位坐标都不变；空槽位保留（playerId 为空字符串），
+ * 新玩家加入时只填充空位，不会推动已入座玩家的位置。
+ */
+export function layoutFixedSeats(playerIds: string[], myId: string, seatCount = 4): SeatSlot[] {
+  const found = playerIds.indexOf(myId);
+  const myIdx = found >= 0 ? found : 0;
+  const angles = seatCount === 4 ? FIXED_FOUR_ANGLES : opponentAngles(seatCount - 1);
+  const slots: SeatSlot[] = [];
+  for (let orderIndex = 0; orderIndex < seatCount; orderIndex++) {
+    if (orderIndex === 0) {
+      const playerId = playerIds[myIdx] ?? "";
+      slots.push({
+        playerId,
+        x: ME_SEAT.x,
+        y: ME_SEAT.y,
+        isMe: Boolean(playerId),
+        bubbleSide: "above",
+        orderIndex,
+      });
+      continue;
+    }
+    const rad = (angles[orderIndex - 1] * Math.PI) / 180;
+    const x = round1(SEAT_CX + SEAT_RX * Math.cos(rad));
+    const y = round1(SEAT_CY + SEAT_RY * Math.sin(rad));
+    const seatIdx = (myIdx + orderIndex) % seatCount;
+    const playerId = seatIdx < playerIds.length ? playerIds[seatIdx] : "";
+    slots.push({
+      playerId,
+      x,
+      y,
+      isMe: false,
+      bubbleSide: x < 60 ? "right" : "left",
+      orderIndex,
+    });
+  }
+  return slots;
+}
