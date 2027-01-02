@@ -62,7 +62,7 @@
 
 ### 牌桌事件流（`recentEvents`）
 
-`GET /api/rooms/:code` 的快照包含 `recentEvents`（最近 40 条），用于前端播放牌桌动画并支持轮询降级后的补播。快照同时包含 `discardCount`（弃牌堆张数），前端据此把弃牌堆渲染成随张数增多的叠牌。每条事件带服务端生成的唯一 `id`，部分事件附带结构化字段：
+`GET /api/rooms/:code` 的快照包含 `recentEvents`（最近 40 条），用于前端播放牌桌动画并支持轮询降级后的补播。快照同时包含 `discardCount`（弃牌堆张数），前端据此把弃牌堆渲染成随张数增多的叠牌。`matchHistory` 为房间内的对局记录（最近 30 局，含 `no / reason / winner / players[score, delta, handCount]`），随房间销毁一并清除。每条事件带服务端生成的唯一 `id`，部分事件附带结构化字段：
 
 | 字段 | 出现事件 | 说明 |
 |---|---|---|

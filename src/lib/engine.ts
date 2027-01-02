@@ -4,7 +4,7 @@ import {
   ROULETTE_READY_MS, ROULETTE_SPIN_MS, rollRoulette, rouletteOutcomeLabel, roulettePenalty,
 } from "./roulette";
 import type {
-  Card, CardColor, GameEvent, PersonalSnapshot, Player, Room, RoomSnapshot, RouletteState,
+  Card, CardColor, GameEvent, MatchRecord, PersonalSnapshot, Player, Room, RoomSnapshot, RouletteState,
   Sticker, SystemConfig,
 } from "./types";
 
@@ -229,7 +229,51 @@ export function startGame(room: Room, config: SystemConfig, now: number, rng: ()
   return { room: next, events };
 }
 
+/** 房间内最多保留的对局记录条数（只存在房间数据里，房间销毁即清除） */
+export const MATCH_HISTORY_LIMIT = 30;
+
+/** 把一局的结算结果追加到房间对局记录（保持按时间正序，超出上限丢弃最旧一条） */
+function recordMatch(
+  room: Room,
+  reason: MatchRecord["reason"],
+  winnerId: string | null,
+  now: number,
+  beforeScores?: Map<string, number>,
+) {
+  const history = room.matchHistory ?? [];
+  const prevNo = history.length > 0 ? history[history.length - 1].no : 0;
+  const startedAt = room.tableStartedAt ?? now;
+  const players = room.players
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: p.avatar,
+      score: p.score,
+      delta: p.score - (beforeScores?.get(p.id) ?? p.score),
+      handCount: p.hand.length,
+      isWinner: p.id === winnerId,
+    }))
+    .sort((a, b) => {
+      if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
+      return b.score - a.score;
+    });
+  const winner = winnerId ? room.players.find((p) => p.id === winnerId) ?? null : null;
+  const record: MatchRecord = {
+    id: `match_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    no: prevNo + 1,
+    startedAt,
+    endedAt: now,
+    durationMs: Math.max(0, now - startedAt),
+    reason,
+    winnerId: winner?.id ?? null,
+    winnerName: winner?.name ?? null,
+    players,
+  };
+  room.matchHistory = [...history, record].slice(-MATCH_HISTORY_LIMIT);
+}
+
 function finishGame(room: Room, winnerId: string, now: number, events: GameEvent[]) {
+  const beforeScores = new Map(room.players.map((p) => [p.id, p.score]));
   const winner = room.players.find((p) => p.id === winnerId);
   let bonus = 100;
   for (const p of room.players) {
@@ -250,6 +294,7 @@ function finishGame(room: Room, winnerId: string, now: number, events: GameEvent
   room.pauseVote = null;
   // 对局结束：其他玩家默认已准备，方便房主直接「再来一局」
   for (const p of room.players) p.ready = p.id !== room.hostId;
+  recordMatch(room, "win", winnerId, now, beforeScores);
   room.lastActivityAt = now;
   room.version += 1;
   pushEvent(events, "finish", `${winner?.name ?? "玩家"} 获胜，获得 ${bonus} 分！`, winnerId, now, { amount: bonus });
@@ -314,6 +359,8 @@ export function applyTimeout(
     next.pausedAt = null;
     next.pauseVote = null;
     for (const p of next.players) p.ready = p.id !== next.hostId;
+    recordMatch(next, "timeout", null, now);
+    next.lastActivityAt = now;
     next.version += 1;
     pushEvent(events, "table_expired", "本桌时长已到，点击「再来一局」开始新一局", undefined, now);
     return { room: next, events };
@@ -931,6 +978,10 @@ export function buildRoomSnapshot(room: Room, viewerId: string | null, config: S
     roulette: room.roulette ? { ...room.roulette } : null,
     chat: room.chat.slice(-100),
     recentEvents: (room.recentEvents ?? []).slice(-40),
+    matchHistory: (room.matchHistory ?? []).map((m) => ({
+      ...m,
+      players: m.players.map((p) => ({ ...p })),
+    })),
     tableStartedAt: room.tableStartedAt,
     tableDurationMs: room.tableDurationMs,
     version: room.version,

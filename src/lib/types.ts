@@ -84,6 +84,36 @@ export interface RouletteState {
   auto?: boolean;
 }
 
+/** 单局结束后的玩家成绩快照 */
+export interface MatchPlayerRecord {
+  id: string;
+  name: string;
+  avatar: string;
+  /** 结算后的累计得分 */
+  score: number;
+  /** 本局得分变化 */
+  delta: number;
+  /** 结束时剩余手牌数 */
+  handCount: number;
+  isWinner: boolean;
+}
+
+/** 一局对局的结算记录；仅保存在房间数据内，房间销毁即一并清除 */
+export interface MatchRecord {
+  id: string;
+  /** 该房间内的第几局（从 1 开始递增） */
+  no: number;
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+  /** win：有人出完手牌获胜；timeout：本桌时长耗尽 */
+  reason: "win" | "timeout";
+  winnerId: string | null;
+  winnerName: string | null;
+  /** 按得分从高到低排序 */
+  players: MatchPlayerRecord[];
+}
+
 export interface Room {
   code: string;
   type: RoomType;
@@ -118,6 +148,8 @@ export interface Room {
   chat: ChatMessage[];
   /** 最近若干条结构化牌桌事件（旧房间数据可能缺省，快照构建时按空数组处理） */
   recentEvents?: GameEvent[];
+  /** 该房间内的对局记录（随房间销毁而清除） */
+  matchHistory?: MatchRecord[];
   kickedIds: string[];
   mutedIds: string[];
   createdAt: number;
@@ -250,6 +282,8 @@ export interface RoomSnapshot {
   chat: ChatMessage[];
   /** 最近若干条结构化牌桌事件，用于客户端播放出牌 / 功能牌 / 回合动画 */
   recentEvents: GameEvent[];
+  /** 房间内的对局记录，按时间正序；离开房间后随房间销毁而无法保存 */
+  matchHistory: MatchRecord[];
   tableStartedAt: number | null;
   tableDurationMs: number;
   version: number;

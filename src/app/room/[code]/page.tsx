@@ -4,12 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
-  BookOpen, Copy, Link2, LogOut, MessageCircle, Pause, Play, ShieldAlert, SkipForward, Smile, UserX,
+  BookOpen, Copy, History, Link2, LogOut, MessageCircle, Pause, Play, ShieldAlert, SkipForward, Smile, UserX,
 } from "lucide-react";
 import { Mascot } from "@/components/Mascot";
 import { COLOR_HEX, UnoCard } from "@/components/UnoCard";
 import { ChatDock } from "@/components/room/ChatDock";
 import { HandZone } from "@/components/room/HandZone";
+import { MatchHistoryModal } from "@/components/room/MatchHistoryModal";
+import { PasswordModal } from "@/components/room/PasswordModal";
 import { RouletteWheel } from "@/components/room/RouletteWheel";
 import { RulesModal } from "@/components/room/RulesModal";
 import { TableStage } from "@/components/room/TableStage";
@@ -48,6 +50,8 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
   const [pendingWild, setPendingWild] = useState<string | null>(null);
   const [dock, setDock] = useState<"none" | "chat" | "stickers">("none");
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [pauseConfirm, setPauseConfirm] = useState<"pause" | "resume" | null>(null);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [chatText, setChatText] = useState("");
@@ -255,6 +259,8 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       setDock((d) => (d === "none" ? d : "none"));
       setPendingWild(null);
       setRulesOpen(false);
+      setHistoryOpen(false);
+      setPasswordOpen(false);
       setPauseConfirm(null);
       setLeaveConfirm(false);
     };
@@ -403,10 +409,19 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     void send({ type: "set_ready", ready: !(me?.ready ?? false) });
   }, [snap, send]);
 
+  /** 点击「设置密码 / 修改密码」先弹二次确认弹框，不直接修改 */
   const handlePassword = () => {
-    if (!snap) return;
-    const val = window.prompt("输入新密码（留空取消密码）");
-    if (val !== null) void send({ type: "change_password", password: val || null });
+    if (!snap || snap.myId !== snap.hostId) return;
+    setPasswordOpen(true);
+  };
+
+  const submitPassword = async (password: string | null): Promise<string | null> => {
+    const wasSet = Boolean(snap?.hasPassword);
+    const res = await send({ type: "change_password", password }, { silent: true });
+    if (!res.ok) return res.error || "保存失败，请稍后再试";
+    setPasswordOpen(false);
+    setNotice(password ? (wasSet ? "房间密码已修改" : "房间密码已设置") : "已取消房间密码");
+    return null;
   };
 
   const handleLeave = async () => {
@@ -585,6 +600,16 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
               <span className="hidden sm:inline">{pauseLabel}</span>
             </button>
           )}
+          <button
+            type="button"
+            className="btn-soft room-top-btn history-btn"
+            onClick={() => setHistoryOpen(true)}
+            aria-label={`对局记录（${snap.matchHistory.length} 局）`}
+            title="对局记录"
+          >
+            <History size={14} /><span className="hidden sm:inline">对局记录</span>
+            {snap.matchHistory.length > 0 && <span className="history-count">{snap.matchHistory.length}</span>}
+          </button>
           <button type="button" className="btn-soft room-top-btn" onClick={() => setRulesOpen(true)} aria-label="游戏规则" title="游戏规则">
             <BookOpen size={14} /><span className="hidden sm:inline">游戏规则</span>
           </button>
@@ -754,6 +779,22 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       {notice && <div className="room-toast" role="status" aria-live="polite">{notice}</div>}
 
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
+
+      {historyOpen && (
+        <MatchHistoryModal
+          records={snap.matchHistory}
+          myId={snap.myId}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+
+      {passwordOpen && isHost && (
+        <PasswordModal
+          hasPassword={snap.hasPassword}
+          onCancel={() => setPasswordOpen(false)}
+          onConfirm={submitPassword}
+        />
+      )}
 
       {/* 命运转盘：只有被选中的玩家弹出转盘与开始按钮（功能牌展示/暂停期间延后显示） */}
       {roulette && rouletteMine && rouletteGateOpen && (
