@@ -26,12 +26,7 @@ export function ChatDock({
   onSticker: (stickerId: string) => void;
   onClose: () => void;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (mode === "chat") inputRef.current?.focus();
-  }, [mode]);
 
   useEffect(() => {
     if (mode !== "chat" || !listRef.current) return;
@@ -80,7 +75,6 @@ export function ChatDock({
             }}
           >
             <input
-              ref={inputRef}
               className="input-cute chat-dock-input"
               value={value}
               maxLength={120}

@@ -125,16 +125,20 @@ describe("规则冲突与边界审计", () => {
 
     // 牌局进行中不能再修改准备状态
     await expect(svc.dispatchAction(snap.code, "p_000002", { type: "set_ready", ready: false }))
-      .rejects.toThrow("牌局已开始");
+      .rejects.toThrow("牌局进行中");
   });
 
   it("UNO 拍键时间点晚于窗口截止时视为未拍，审判判定出牌者罚摸", () => {
     const room = makeRoom();
     room.players[0].hand = [makeCard("blue", "1", "last"), makeCard("red", "5", "play")];
     const played = playCard(room, DEFAULT_CONFIG, "p1", "play", undefined, NOW).room;
+    expect(played.phase).toBe("uno_window");
     const lateCall = callUno(played, DEFAULT_CONFIG, "p1", NOW + 5000);
     expect(lateCall.error).toBeTruthy();
-    const judged = challengeUno(played, DEFAULT_CONFIG, "p2", "p1", NOW + 3000, () => 0.5);
+    // 下家 p2 在 3 秒窗口内审判成功；超过窗口后窗口关闭
+    const judged = challengeUno(played, DEFAULT_CONFIG, "p2", "p1", NOW + 2500, () => 0.5);
+    expect(judged.error).toBeUndefined();
     expect(judged.room.players[0].hand.length).toBe(3);
+    expect(challengeUno(played, DEFAULT_CONFIG, "p2", "p1", NOW + 3001, () => 0.5).error).toBeTruthy();
   });
 });

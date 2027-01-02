@@ -2,14 +2,14 @@
 
 import { useMemo, type CSSProperties, type ReactNode, type RefObject } from "react";
 import clsx from "clsx";
-import { Check, Copy, Link2, Lock, Play, PlusCircle, Sparkles } from "lucide-react";
+import { Check, Copy, Link2, Lock, Play, Sparkles } from "lucide-react";
 import type { Card, CardColor, PersonalSnapshot } from "@/lib/types";
 import { CardBack, COLOR_HEX, UnoCard } from "@/components/UnoCard";
 import { Mascot } from "@/components/Mascot";
 import { FxLayer } from "./FxLayer";
 import { TableSeat } from "./TableSeat";
 import { cardFullLabel, layoutFixedSeats, layoutSeats, type SeatSlot } from "./table-fx";
-import type { BubbleItem, FxBanner, FxVisual, SeatEffect } from "./useTableFx";
+import type { BubbleItem, EffectShowcase, ExitNotice, FxBanner, FxVisual, SeatEffect } from "./useTableFx";
 
 function sx(vars: Record<string, string | number>): CSSProperties {
   return vars as CSSProperties;
@@ -70,13 +70,14 @@ export function TableStage({
   dirFlip,
   deckWiggle,
   canKick,
+  showcase,
+  exitNotice,
   onStart,
   onToggleReady,
   onCopyCode,
   onCopy,
   onPassword,
   onDraw,
-  onExtend,
   onKick,
   children,
 }: {
@@ -92,13 +93,14 @@ export function TableStage({
   dirFlip: number;
   deckWiggle: number;
   canKick: boolean;
+  showcase: EffectShowcase | null;
+  exitNotice: ExitNotice | null;
   onStart: () => void;
   onToggleReady: () => void;
   onCopyCode: () => void;
   onCopy: () => void;
   onPassword: () => void;
   onDraw: () => void;
-  onExtend: () => void;
   onKick: (player: { id: string; name: string; avatar: string }) => void;
   /** 桌布上的操作区：出牌 / 跳过 / UNO 按钮行、表情 / 发言、手牌区、聊天与表情面板 */
   children?: ReactNode;
@@ -109,10 +111,12 @@ export function TableStage({
     return snap.maxPlayers <= 4 ? layoutFixedSeats(ids, snap.myId, 4) : layoutSeats(ids, snap.myId);
   }, [snap.players, snap.myId, snap.maxPlayers]);
   const playerById = useMemo(() => new Map(snap.players.map((p) => [p.id, p])), [snap.players]);
-  const myTurn = Boolean(snap.myId && snap.currentTurnPlayerId === snap.myId && snap.status === "playing");
+  /** 回合计时正式生效（1 秒缓冲 / 功能牌展示锁结束，且未暂停）才把回合交给下一位 */
+  const turnActive = snap.status === "playing" && !snap.paused && nowMs >= (snap.turnStartsAt ?? 0);
+  const myTurn = Boolean(snap.myId && snap.currentTurnPlayerId === snap.myId && turnActive);
   const isHost = snap.myId === snap.hostId;
   const unoWindow = snap.unoWindow && !snap.unoWindow.resolved ? snap.unoWindow : null;
-  const turnSlot = snap.status === "playing"
+  const turnSlot = turnActive
     ? slots.find((slot) => slot.playerId === snap.currentTurnPlayerId) ?? null
     : null;
 
@@ -150,8 +154,13 @@ export function TableStage({
   const unreadyOthers = others.filter((p) => !p.ready);
   const allReady = others.length > 0 && unreadyOthers.length === 0;
   const canStart = isHost && need === 0 && allReady;
-  const lowTime = snap.status === "playing" && remainingMs <= 3000;
+  const lowTime = snap.status === "playing" && turnActive && remainingMs <= 3000;
   void nowMs;
+
+  const showcaseSelf = Boolean(showcase && showcase.targetId === snap.myId);
+  const showcaseSlot = showcase && !showcaseSelf
+    ? slots.find((slot) => slot.playerId === showcase.targetId) ?? null
+    : null;
 
   return (
     <div
@@ -250,7 +259,7 @@ export function TableStage({
             slot={slot}
             player={player}
             status={snap.status}
-            isTurn={snap.status === "playing" && snap.currentTurnPlayerId === slot.playerId}
+            isTurn={turnActive && snap.currentTurnPlayerId === slot.playerId}
             remainingMs={remainingMs}
             totalMs={snap.turnDurationSec * 1000}
             unoWindow={Boolean(unoWindow && unoWindow.playerId === slot.playerId)}
@@ -264,20 +273,56 @@ export function TableStage({
 
       <FxLayer visuals={fxList} banner={banner} />
 
+      {/* 被使用功能牌的玩家：自己看到全屏大牌（手牌 1.5 倍）；其他玩家看到目标头像旁的牌面 */}
+      {showcase && showcaseSelf && (
+        <div key={showcase.key} className="fx-showcase-layer" aria-hidden="true">
+          <div className="fx-showcase-self">
+            <div className="fx-showcase-wobble">
+              <UnoCard card={showcase.card} size="hand" className="fx-showcase-card is-self" />
+            </div>
+          </div>
+        </div>
+      )}
+      {showcase && !showcaseSelf && showcaseSlot && (
+        <div
+          key={showcase.key}
+          className="fx-showcase-anchor"
+          style={{ left: `${showcaseSlot.x}%`, top: `${showcaseSlot.y}%` }}
+          aria-hidden="true"
+        >
+          <div
+            className="fx-showcase-near"
+            style={sx({ "--near-dir": showcaseSlot.x < 60 ? 1 : -1 })}
+          >
+            <div className="fx-showcase-wobble">
+              <UnoCard card={showcase.card} size="hand" className="fx-showcase-card is-near" />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {exitNotice && (
+        <div key={exitNotice.key} className="exit-announce" role="status" aria-live="assertive">
+          <span>{exitNotice.text}</span>
+        </div>
+      )}
+
       {children}
 
       {snap.status === "waiting" && (
         <div className="stage-overlay">
-            <div className="stage-card waiting-card panel-cute">
-              <button
-                type="button"
-                className="btn-soft waiting-copy-code"
-                onClick={onCopyCode}
-                aria-label="复制房号"
-                title="复制房号"
-              >
-                <Copy size={13} /> 复制房号
-              </button>
+            <div className={clsx("stage-card waiting-card panel-cute", isHost ? "is-host-card" : "is-guest-card")}>
+              {isHost && (
+                <button
+                  type="button"
+                  className="btn-soft waiting-copy-code"
+                  onClick={onCopyCode}
+                  aria-label="复制房号"
+                  title="复制房号"
+                >
+                  <Copy size={13} /> 复制房号
+                </button>
+              )}
               <div className="waiting-code-row">
               <span className="waiting-code">{snap.code}</span>
               <span className={clsx("tag-cute", snap.type === "party" ? "bg-grape-soft" : "bg-mint-soft")}>
@@ -319,9 +364,11 @@ export function TableStage({
                   <Lock size={14} /> {snap.hasPassword ? "修改密码" : "设置密码"}
                 </button>
               )}
-              <button type="button" className="btn-soft text-xs" onClick={onCopy}>
-                <Link2 size={14} /> 邀请链接
-              </button>
+              {isHost && (
+                <button type="button" className="btn-soft text-xs" onClick={onCopy}>
+                  <Link2 size={14} /> 邀请链接
+                </button>
+              )}
               {isHost ? (
                 <button
                   type="button"
@@ -356,7 +403,7 @@ export function TableStage({
               {winner ? <><Sparkles size={16} className="inline text-lemon" /> {winner.name} 获胜！</> : "本桌已结束"}
             </h2>
             <p className="stage-sub">
-              {winner && finishEvent?.amount ? `本局 +${finishEvent.amount} 分` : "桌时已到，房主可以续桌接着玩哦"}
+              {winner && finishEvent?.amount ? `本局 +${finishEvent.amount} 分` : "本桌时长已到，可以开启下一局啦"}
             </p>
             <div className="finish-ranks">
               {ranked.map((p, idx) => (
@@ -368,13 +415,34 @@ export function TableStage({
                 </div>
               ))}
             </div>
-            {isHost ? (
-              <button type="button" className="btn-cute bg-sakura text-sm" onClick={onExtend}>
-                <PlusCircle size={16} /> 续桌 30 分钟
-              </button>
-            ) : (
-              <span className="waiting-wait">等待房主决定是否续桌<span className="waiting-dots" aria-hidden="true" /></span>
-            )}
+            <div className="finish-actions">
+              {isHost ? (
+                <button
+                  type="button"
+                  className={clsx("btn-cute text-sm start-btn", canStart ? "bg-mint" : "is-locked")}
+                  disabled={!canStart}
+                  aria-disabled={!canStart}
+                  onClick={onStart}
+                >
+                  <Play size={16} /> 再来一局
+                </button>
+              ) : (
+                myReady ? (
+                  <button type="button" className="btn-soft text-xs ready-btn is-ready" onClick={onToggleReady}>
+                    <Check size={14} /> 取消准备
+                  </button>
+                ) : (
+                  <button type="button" className="btn-cute bg-sakura text-sm ready-btn" onClick={onToggleReady}>
+                    <Check size={16} /> 准备
+                  </button>
+                )
+              )}
+            </div>
+            <span className="waiting-wait finish-hint">
+              {isHost
+                ? (allReady ? "其他玩家都已准备，点击「再来一局」重新开始" : `还有 ${unreadyOthers.length} 位玩家未准备`)
+                : (myReady ? "已准备，等待房主点击「再来一局」" : "点击「准备」等待房主开启下一局")}
+            </span>
           </div>
         </div>
       )}

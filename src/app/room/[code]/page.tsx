@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import {
-  BookOpen, Copy, Link2, LogOut, MessageCircle, Play, ShieldAlert, SkipForward, Smile, UserX,
+  BookOpen, Copy, Link2, LogOut, MessageCircle, Pause, Play, ShieldAlert, SkipForward, Smile, UserX,
 } from "lucide-react";
 import { Mascot } from "@/components/Mascot";
 import { COLOR_HEX, UnoCard } from "@/components/UnoCard";
@@ -48,6 +48,8 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
   const [pendingWild, setPendingWild] = useState<string | null>(null);
   const [dock, setDock] = useState<"none" | "chat" | "stickers">("none");
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [pauseConfirm, setPauseConfirm] = useState<"pause" | "resume" | null>(null);
+  const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [chatText, setChatText] = useState("");
   const [spinBusy, setSpinBusy] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -253,16 +255,46 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
       setDock((d) => (d === "none" ? d : "none"));
       setPendingWild(null);
       setRulesOpen(false);
+      setPauseConfirm(null);
+      setLeaveConfirm(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // UNO 窗口关闭 / 功能牌展示锁结束 / 窗口结束回到下家回合时，主动拉取快照让阶段及时切换
+  useEffect(() => {
+    if (!snap || snap.paused) return;
+    const nowServer = Date.now() + clockOffset;
+    const targets: number[] = [];
+    if (snap.unoWindow && !snap.unoWindow.resolved) targets.push(snap.unoWindow.deadlineMs);
+    if (snap.status === "playing" && snap.phase === "uno_window" && snap.turnStartsAt) {
+      targets.push(snap.turnStartsAt);
+    }
+    const upcoming = targets.filter((t) => t > nowServer - 60);
+    if (upcoming.length === 0) return;
+    const nextAt = Math.min(...upcoming);
+    const wait = Math.max(0, nextAt - nowServer) + 120;
+    const timer = setTimeout(() => { void refresh(); }, Math.min(wait, 8000));
+    return () => clearTimeout(timer);
+  }, [snap, clockOffset, refresh]);
+
   const serverNow = tick + clockOffset;
-  const remainingMs = snap?.turnDeadlineMs ? Math.max(0, snap.turnDeadlineMs - serverNow) : 0;
+  const paused = Boolean(snap?.paused);
+  const turnStartsAt = snap?.turnStartsAt ?? 0;
+  const turnActive = Boolean(snap && snap.status === "playing" && !paused && serverNow >= turnStartsAt);
+  // 暂停时冻结倒计时；回合缓冲/功能牌展示期间显示完整回合时间，等 turnStartsAt 到达后才开始倒数
+  const timerNow = paused && snap?.pausedAt ? snap.pausedAt : Math.max(serverNow, turnStartsAt);
+  const activeUnoWindow = snap?.unoWindow && !snap.unoWindow.resolved ? snap.unoWindow : null;
+  const remainingMs = activeUnoWindow
+    ? Math.max(0, activeUnoWindow.deadlineMs - timerNow)
+    : snap?.turnDeadlineMs
+      ? Math.max(0, snap.turnDeadlineMs - timerNow)
+      : 0;
   const rouletteBusy = Boolean(snap?.roulette && !snap.roulette.settled);
   const myTurn = Boolean(
-    snap && snap.myId && snap.currentTurnPlayerId === snap.myId && snap.status === "playing" && !rouletteBusy,
+    snap && snap.myId && snap.currentTurnPlayerId === snap.myId && snap.status === "playing"
+    && snap.phase === "awaiting_play" && turnActive && !rouletteBusy,
   );
   const isHost = Boolean(snap && snap.myId === snap.hostId);
   const playableHand = useMemo(() => {
@@ -382,6 +414,27 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     window.location.href = "/";
   };
 
+  /** 游玩期间强制离开需要二次确认；其他阶段直接离开 */
+  const requestLeave = () => {
+    if (snap?.status === "playing") {
+      setLeaveConfirm(true);
+      return;
+    }
+    void handleLeave();
+  };
+
+  const confirmLeave = () => {
+    setLeaveConfirm(false);
+    void handleLeave();
+  };
+
+  const confirmPause = async () => {
+    const kind = pauseConfirm;
+    setPauseConfirm(null);
+    if (!kind) return;
+    await send({ type: "request_pause", kind });
+  };
+
   const submitChat = async () => {
     const content = chatText.trim();
     if (!content) return;
@@ -432,13 +485,26 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
 
   const mySeat = snap.players.find((p) => p.id === snap.myId);
   const unoWindow = snap.unoWindow && !snap.unoWindow.resolved ? snap.unoWindow : null;
-  const unoRemaining = unoWindow ? Math.max(0, Math.ceil((unoWindow.deadlineMs - serverNow) / 1000)) : 0;
+  const unoRemaining = unoWindow ? Math.max(0, Math.ceil((unoWindow.deadlineMs - timerNow) / 1000)) : 0;
   const unoTarget = unoWindow ? snap.players.find((p) => p.id === unoWindow.playerId) : null;
   const isUnoTarget = Boolean(unoWindow && unoWindow.playerId === snap.myId);
-  const canCallUno = Boolean(unoWindow && isUnoTarget && snap.myHand.length === 1 && !mySeat?.unoCalled);
+  const canCallUno = Boolean(unoWindow && !paused && isUnoTarget && snap.myHand.length === 1 && !mySeat?.unoCalled);
+  // 只有下家可以审判（服务端同样校验）
   const canJudge = Boolean(
-    unoWindow && snap.myId && unoWindow.playerId !== snap.myId && !unoWindow.challengedBy.includes(snap.myId),
+    unoWindow && !paused && snap.myId && unoWindow.playerId !== snap.myId
+    && unoWindow.judgeId === snap.myId && !unoWindow.challengedBy.includes(snap.myId),
   );
+
+  // 暂停 / 恢复继续 全票表决状态
+  const pauseVote = snap.pauseVote;
+  const pauseRequester = pauseVote ? snap.players.find((p) => p.id === pauseVote.requesterId) ?? null : null;
+  const pauseVoteOthersCount = Math.max(1, snap.playerCount - 1);
+  const myPauseUsed = snap.pauseUsedIds.includes(snap.myId);
+  const isPausingVoter = Boolean(
+    pauseVote && pauseVote.requesterId !== snap.myId && !pauseVote.approvals.includes(snap.myId),
+  );
+  const pauseLabel = paused ? "恢复继续" : "申请暂停";
+  const pauseDisabled = snap.status !== "playing" || Boolean(pauseVote) || (!paused && myPauseUsed);
 
   // 桌布上的 UNO 按钮始终占位：窗口开启时变成可点的“拍下 UNO / 审判”，其余时间显示当前状态
   const unoBtn: { state: "idle" | "window" | "call" | "judge"; main: string; sub: string; onClick?: () => void } = (() => {
@@ -463,12 +529,13 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     return { state: "idle", main: "UNO!", sub: "剩 1 张时拍下" };
   })();
   const secondsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
-  const timerLow = snap.status === "playing" && !rouletteBusy && remainingMs <= 3000;
+  const timerLow = snap.status === "playing" && !rouletteBusy && !paused && !unoWindow && remainingMs <= 3000;
   const roulette = snap.roulette ?? null;
   const rouletteMine = Boolean(roulette && roulette.playerId === snap.myId);
   const rouletteSpinning = Boolean(roulette && !roulette.settled && roulette.result !== null);
   const rouletteVictim = roulette ? snap.players.find((p) => p.id === roulette.playerId) ?? null : null;
-  const timerText = snap.status !== "playing" ? "--" : rouletteSpinning ? "…" : String(secondsLeft);
+  const rouletteGateOpen = !paused && serverNow >= turnStartsAt;
+  const timerText = snap.status !== "playing" ? "--" : paused ? String(secondsLeft) : rouletteSpinning ? "…" : String(secondsLeft);
 
   return (
     <main className="table-page mx-auto flex w-full max-w-[1180px] flex-col">
@@ -480,12 +547,16 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
               {snap.type === "party" ? "聚会房" : "普通房"} {snap.playerCount}/{snap.maxPlayers}
             </span>
           </div>
-          <button type="button" className="btn-soft room-top-btn" onClick={handleCopyCode} aria-label="复制房号" title="复制房号">
-            <Copy size={14} /><span className="hidden sm:inline">复制房号</span>
-          </button>
-          <button type="button" className="btn-soft room-top-btn" onClick={handleShare} aria-label="复制链接" title="复制链接">
-            <Link2 size={14} /><span className="hidden sm:inline">复制链接</span>
-          </button>
+          {isHost && (
+            <>
+              <button type="button" className="btn-soft room-top-btn" onClick={handleCopyCode} aria-label="复制房号" title="复制房号">
+                <Copy size={14} /><span className="hidden sm:inline">复制房号</span>
+              </button>
+              <button type="button" className="btn-soft room-top-btn" onClick={handleShare} aria-label="复制链接" title="复制链接">
+                <Link2 size={14} /><span className="hidden sm:inline">复制链接</span>
+              </button>
+            </>
+          )}
           <span
             className={clsx("tag-cute ws-pill", wsState === "online" ? "bg-mint-soft" : "bg-lemon-soft")}
             title="与服务器的同步方式"
@@ -495,14 +566,44 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
           </span>
         </div>
         <div className="room-topbar-right">
+          {snap.status === "playing" && (
+            <button
+              type="button"
+              className={clsx("btn-soft room-top-btn pause-btn", paused && "is-resume", pauseVote && "is-voting")}
+              disabled={pauseDisabled}
+              onClick={() => setPauseConfirm(paused ? "resume" : "pause")}
+              aria-label={pauseLabel}
+              title={
+                !paused && myPauseUsed
+                  ? "本局已使用过暂停申请"
+                  : pauseVote
+                    ? "暂停表决进行中"
+                    : pauseLabel
+              }
+            >
+              {paused ? <Play size={14} /> : <Pause size={14} />}
+              <span className="hidden sm:inline">{pauseLabel}</span>
+            </button>
+          )}
           <button type="button" className="btn-soft room-top-btn" onClick={() => setRulesOpen(true)} aria-label="游戏规则" title="游戏规则">
             <BookOpen size={14} /><span className="hidden sm:inline">游戏规则</span>
           </button>
-          <button type="button" className="btn-soft room-top-btn" onClick={() => void handleLeave()} aria-label="离开" title="离开">
+          <button type="button" className="btn-soft room-top-btn" onClick={requestLeave} aria-label="离开" title="离开">
             <LogOut size={14} /><span className="hidden sm:inline">离开</span>
           </button>
         </div>
       </header>
+
+      {paused && (
+        <div className="pause-pill is-paused" role="status" aria-live="polite">
+          对局已暂停 · 等待全票同意恢复
+        </div>
+      )}
+      {!paused && pauseVote && (
+        <div className="pause-pill is-voting" role="status" aria-live="polite">
+          {pauseRequester?.name ?? "玩家"} 申请{pauseVote.kind === "pause" ? "暂停" : "恢复继续"} · 已同意 {pauseVote.approvals.length}/{pauseVoteOthersCount}
+        </div>
+      )}
 
       <TableStage
         stageRef={stageRef}
@@ -517,23 +618,38 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
         dirFlip={fx.dirFlip}
         deckWiggle={fx.deckWiggle}
         canKick={isHost}
+        showcase={fx.showcase}
+        exitNotice={fx.exitNotice}
         onStart={() => void send({ type: "start_game" })}
         onToggleReady={handleToggleReady}
         onCopyCode={handleCopyCode}
         onCopy={handleShare}
         onPassword={handlePassword}
         onDraw={handleDraw}
-        onExtend={() => void send({ type: "extend_table", extraMinutes: 30 })}
         onKick={requestKick}
       >
         {/* 桌布上的出牌操作区：倒计时（抖动闹钟）独占一行，正下方是 出牌 / 跳过 / UNO */}
         <div className="table-action-zone">
           <div
-            className={clsx("turn-timer", (snap.status !== "playing" || rouletteSpinning) && "is-idle", timerLow && "is-low")}
+            className={clsx(
+              "turn-timer",
+              (snap.status !== "playing" || rouletteSpinning || paused || Boolean(unoWindow)) && "is-idle",
+              timerLow && "is-low",
+            )}
             role="timer"
-            aria-label={snap.status === "playing" ? (rouletteSpinning ? "命运转盘转动中" : `剩余 ${secondsLeft} 秒`) : "等待开局"}
+            aria-label={
+              snap.status === "playing"
+                ? paused
+                  ? "对局已暂停"
+                  : unoWindow
+                    ? `UNO 窗口剩余 ${unoRemaining} 秒`
+                    : rouletteSpinning
+                      ? "命运转盘转动中"
+                      : `剩余 ${secondsLeft} 秒`
+                : "等待开局"
+            }
           >
-            <span className="turn-alarm"><AlarmClock ringing={snap.status === "playing" && !rouletteSpinning} /></span>
+            <span className="turn-alarm"><AlarmClock ringing={snap.status === "playing" && !rouletteSpinning && !paused && !unoWindow} /></span>
             <b>{timerText}</b>
             <i>s</i>
           </div>
@@ -639,8 +755,8 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
 
       {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
 
-      {/* 命运转盘：只有被选中的玩家弹出转盘与开始按钮 */}
-      {roulette && rouletteMine && (
+      {/* 命运转盘：只有被选中的玩家弹出转盘与开始按钮（功能牌展示/暂停期间延后显示） */}
+      {roulette && rouletteMine && rouletteGateOpen && (
         <RouletteWheel
           roulette={roulette}
           serverNow={serverNow}
@@ -701,6 +817,80 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
               ))}
             </div>
             <button type="button" className="btn-soft mt-1 text-xs" onClick={() => setPendingWild(null)}>再想想</button>
+          </div>
+        </div>
+      )}
+
+      {/* 暂停 / 恢复继续 二次确认 */}
+      {pauseConfirm && (
+        <div className="modal-mask" role="presentation" onClick={() => setPauseConfirm(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="pause-confirm-title"
+            className="modal-card panel-cute animate-pop" onClick={(e) => e.stopPropagation()}>
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-sky-soft bg-sky-soft text-ink">
+              {pauseConfirm === "resume" ? <Play size={28} /> : <Pause size={28} />}
+            </div>
+            <h3 id="pause-confirm-title" className="mt-3 text-lg font-black">
+              {pauseConfirm === "resume" ? "申请恢复继续？" : "申请暂停对局？"}
+            </h3>
+            <p className="mt-2 text-xs font-bold leading-relaxed text-ink-soft">
+              {pauseConfirm === "resume"
+                ? "需要其他所有玩家全部同意后才会恢复倒计时与出牌。"
+                : "需要其他所有玩家全部同意后才会暂停对局与全部倒计时；每位玩家每局只能申请暂停 1 次。"}
+            </p>
+            <div className="mt-5 flex justify-center gap-3">
+              <button className="btn-soft text-xs" autoFocus onClick={() => setPauseConfirm(null)}>再想想</button>
+              <button className="btn-cute bg-sky text-xs" onClick={() => void confirmPause()}>
+                {pauseConfirm === "resume" ? "发送恢复申请" : "发送暂停申请"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 其他玩家收到暂停 / 恢复表决 */}
+      {isPausingVoter && pauseVote && (
+        <div className="modal-mask" role="presentation">
+          <div role="dialog" aria-modal="true" aria-labelledby="pause-vote-title"
+            className="modal-card panel-cute animate-pop">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-lemon-soft bg-lemon-soft text-3xl">
+              {pauseRequester?.avatar ?? "🙋"}
+            </div>
+            <h3 id="pause-vote-title" className="mt-3 text-lg font-black">
+              {pauseRequester?.name ?? "玩家"} 申请{pauseVote.kind === "pause" ? "暂停对局" : "恢复继续"}
+            </h3>
+            <p className="mt-2 text-xs font-bold leading-relaxed text-ink-soft">
+              需要除发起人外的其他玩家全票同意才会生效。当前已同意 {pauseVote.approvals.length}/{pauseVoteOthersCount}。
+            </p>
+            <div className="mt-5 flex justify-center gap-3">
+              <button className="btn-soft text-xs" onClick={() => void send({ type: "vote_pause", approve: false })}>
+                拒绝
+              </button>
+              <button className="btn-cute bg-mint text-xs" onClick={() => void send({ type: "vote_pause", approve: true })}>
+                同意
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 游玩期间强制离开：二次确认 */}
+      {leaveConfirm && (
+        <div className="modal-mask" role="presentation" onClick={() => setLeaveConfirm(false)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="leave-confirm-title"
+            className="modal-card panel-cute animate-pop" onClick={(e) => e.stopPropagation()}>
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border-2 border-sakura-soft bg-sakura-soft text-3xl">
+              <LogOut size={28} />
+            </div>
+            <h3 id="leave-confirm-title" className="mt-3 text-lg font-black">确定要离开房间吗？</h3>
+            <p className="mt-2 text-xs font-bold leading-relaxed text-ink-soft">
+              当前牌局正在进行中。离开后你的座位和手牌会被清除，其他玩家将继续游戏。
+            </p>
+            <div className="mt-5 flex justify-center gap-3">
+              <button className="btn-soft text-xs" autoFocus onClick={() => setLeaveConfirm(false)}>继续游戏</button>
+              <button className="btn-cute bg-sakura text-xs" onClick={confirmLeave}>
+                <LogOut size={14} /> 确认离开
+              </button>
+            </div>
           </div>
         </div>
       )}

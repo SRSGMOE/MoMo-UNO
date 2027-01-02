@@ -1,6 +1,6 @@
 # MoMo UNO 打包 Android APK 方案
 
-> 状态：方案评审稿（尚未实施）
+> 状态：**已实施**（2027-01-02）。壳工程位于 `apk build/`，构建与签名说明见 `apk build/README.md`，安装包位于 `apk build/dist/`。
 > 结论先行：**可以打成 APK**，形态是「Capacitor 原生壳 + WebView 加载已部署的 HTTPS 站点」，现有前后端代码无需改动；不能做成离线单机 APK。
 
 ---

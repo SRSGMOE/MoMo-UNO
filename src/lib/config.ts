@@ -17,7 +17,7 @@ export const DEFAULT_CONFIG: SystemConfig = {
   emailCodeCooldownSeconds: 60,
   normalTurnSeconds: 10,
   restrictedTurnSeconds: 5,
-  unoWindowSeconds: 4,
+  unoWindowSeconds: 3,
   unoPenaltyDraw: 2,
   wrongChallengePenaltyDraw: 2,
   timeoutPenaltyDraw: 1,

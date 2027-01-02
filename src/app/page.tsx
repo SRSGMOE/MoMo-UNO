@@ -654,7 +654,6 @@ export default function HomePage() {
                         onChange={(e) => setLoginUsername(e.target.value)}
                         placeholder="请输入账号"
                         autoComplete="username"
-                        autoFocus
                       />
                     </label>
                     <label className="block text-xs font-black">
@@ -701,7 +700,6 @@ export default function HomePage() {
                         onChange={(e) => setRegUsername(e.target.value)}
                         placeholder="3~20 位字母、数字或下划线"
                         autoComplete="username"
-                        autoFocus
                       />
                     </label>
                     <div>
@@ -1052,7 +1050,6 @@ export default function HomePage() {
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     placeholder="6 位房间号"
-                    autoFocus
                   />
                 </label>
                 <div>

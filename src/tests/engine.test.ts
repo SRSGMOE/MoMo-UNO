@@ -85,11 +85,18 @@ describe("规则引擎", () => {
     expect(res.room.currentTurnIndex).toBe(2);
   });
 
-  it("2 人局反转牌等价于跳过对手", () => {
+  it("2 人局反转牌只结束当前回合，轮到对手行动，不会连续出牌", () => {
     const room = makeRoom({ players: [makePlayer("p1"), makePlayer("p2")] });
-    room.players[0].hand = [makeCard("red", "reverse", "rev"), makeCard("red", "1")];
+    room.players[0].hand = [makeCard("red", "reverse", "rev"), makeCard("red", "1"), makeCard("blue", "9", "p1c")];
+    room.players[1].hand = [makeCard("red", "5", "p2a"), makeCard("blue", "1", "p2b")];
     const res = playCard(room, DEFAULT_CONFIG, "p1", "rev", undefined, NOW);
-    expect(res.room.currentTurnIndex).toBe(0);
+    expect(res.error).toBeUndefined();
+    // 方向翻转，但轮到对手 p2，而不是回到出牌者 p1
+    expect(res.room.currentTurnIndex).toBe(1);
+    expect(res.room.direction).toBe(-1);
+    // 缓冲期（1 秒）内 p2 还不能行动，缓冲结束后才轮到 p2
+    expect(playCard(res.room, DEFAULT_CONFIG, "p2", "p2a", undefined, NOW + 500).error).toBeTruthy();
+    expect(playCard(res.room, DEFAULT_CONFIG, "p2", "p2a", undefined, NOW + 1000).error).toBeUndefined();
   });
 
   it("游戏进行中不能请人出去，返回 GAME_IN_PROGRESS 且房间不变", () => {

@@ -3,7 +3,18 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { Card, CardColor, GameEvent, PersonalSnapshot } from "@/lib/types";
 import { COLOR_HEX } from "@/components/UnoCard";
-import { FX_FLY_MS, buildFxBundles, colorText, isFxEvent, type FxBundle } from "./table-fx";
+import { FX_FLY_MS, FX_SHOWCASE_MS, buildFxBundles, colorText, isFxEvent, type FxBundle } from "./table-fx";
+
+export interface EffectShowcase {
+  key: string;
+  card: Card;
+  targetId: string;
+}
+
+export interface ExitNotice {
+  key: string;
+  text: string;
+}
 
 export type FxTone = "pink" | "gold" | "blue" | "grape" | "mint" | "ink";
 
@@ -83,6 +94,8 @@ export function useTableFx({
   const [dirFlip, setDirFlip] = useState(0);
   const [deckWiggle, setDeckWiggle] = useState(0);
   const [dealSignal, setDealSignal] = useState(0);
+  const [showcase, setShowcase] = useState<EffectShowcase | null>(null);
+  const [exitNotice, setExitNotice] = useState<ExitNotice | null>(null);
 
   const snapRef = useRef<PersonalSnapshot | null>(snap);
   const seqRef = useRef(0);
@@ -365,15 +378,27 @@ export function useTableFx({
       parts.push("方向反转");
       if (!bundle.chosenColor) tone = "grape";
     }
+    // 被使用功能牌的玩家：展示牌面 3 秒 + 淡出 2 秒（与服务端的 5 秒操作锁同步）
+    if (bundle.targetId && (
+      bundle.effects.includes("skip") || bundle.effects.includes("penalty_draw") || bundle.effects.includes("roulette")
+    )) {
+      const key = `sc${++seqRef.current}`;
+      setShowcase({ key, card: { ...bundle.card }, targetId: bundle.targetId });
+      after(FX_SHOWCASE_MS, () => setShowcase((cur) => (cur?.key === key ? null : cur)));
+    }
     if (bundle.effects.includes("skip") || bundle.twoPlayerReverse) {
-      const targetId = bundle.effects.includes("skip")
-        ? bundle.targetId
-        : s.players.find((p) => p.id !== bundle.actorId)?.id;
-      if (targetId) {
-        seatEffect(targetId, "skip", impact, 1000, "跳过!");
-        parts.push(`${nameOf(targetId)} 被跳过`);
-      } else {
-        parts.push("跳过对手");
+      // 2 人局跳过牌不再真正跳过对手，避免同一玩家连续出牌；仍展示功能牌给对手
+      const twoPlayerSkip = bundle.effects.includes("skip") && s.playerCount === 2 && !bundle.twoPlayerReverse;
+      if (!twoPlayerSkip) {
+        const targetId = bundle.effects.includes("skip")
+          ? bundle.targetId
+          : s.players.find((p) => p.id !== bundle.actorId)?.id;
+        if (targetId) {
+          seatEffect(targetId, "skip", impact, 1000, "跳过!");
+          parts.push(`${nameOf(targetId)} 被跳过`);
+        } else {
+          parts.push("跳过对手");
+        }
       }
     }
 
@@ -445,12 +470,21 @@ export function useTableFx({
     // 用服务端时间来判定事件新旧，避免玩家设备时钟偏差导致动画被误判为“过时”
     const now = snap.serverNow ?? Date.now();
     const fresh: GameEvent[] = [];
+    const freshLeave: GameEvent[] = [];
     for (const event of events) {
       const key = event.id ?? `${event.type}:${event.createdAt}`;
       if (seenEventIdsRef.current.has(key)) continue;
       seenEventIdsRef.current.add(key);
       // 断线重连后才收到、已经过时的旧事件不补播动画
-      if (isFxEvent(event) && now - event.createdAt < 8000) fresh.push(event);
+      if (now - event.createdAt >= 8000) continue;
+      if (event.type === "player_left") freshLeave.push(event);
+      else if (isFxEvent(event)) fresh.push(event);
+    }
+    if (freshLeave.length > 0 && snap.status === "playing") {
+      const latest = freshLeave[freshLeave.length - 1];
+      const key = `ex${++seqRef.current}`;
+      setExitNotice({ key, text: latest.message || "有玩家退出了房间" });
+      after(3000, () => setExitNotice((cur) => (cur?.key === key ? null : cur)));
     }
     if (fresh.length > 0) {
       const bundles = buildFxBundles(fresh, { playerCount: snap.playerCount });
@@ -493,6 +527,8 @@ export function useTableFx({
     dirFlip,
     deckWiggle,
     dealSignal,
+    showcase,
+    exitNotice,
     pushBubble,
   };
 }

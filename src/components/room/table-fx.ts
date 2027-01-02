@@ -5,6 +5,8 @@ import { normalizeRouletteOutcome, type RouletteOutcome } from "@/lib/roulette";
 export const FX_FLY_MS = 460;
 /** 每个动画批次之间的最小间隔 */
 export const FX_BEAT_MS = 680;
+/** 功能牌命中玩家后的展示 3 秒 + 淡出 2 秒总时长（与服务端 EFFECT_SHOWCASE_MS 一致） */
+export const FX_SHOWCASE_MS = 5000;
 
 const COLOR_TEXT: Record<CardColor, string> = {
   red: "红色",
@@ -46,7 +48,7 @@ export function cardFullLabel(card: Card): string {
 }
 
 /** 一次出牌批次上叠加的功能牌效果 */
-export type PlayEffect = "skip" | "reverse" | "penalty_draw";
+export type PlayEffect = "skip" | "reverse" | "penalty_draw" | "roulette";
 
 export type FxBundle =
   | {
@@ -79,7 +81,7 @@ export type FxBundle =
  * 但要保留在过滤后的事件序列里，供 buildFxBundles 合并到前一条出牌事件上。
  */
 const FX_EVENT_TYPES = new Set([
-  "play", "skip", "reverse", "penalty_draw",
+  "play", "skip", "reverse", "penalty_draw", "roulette_open",
   "draw", "timeout", "uno_called", "challenge_success", "challenge_failed",
   "roulette_result", "finish", "start",
 ]);
@@ -123,6 +125,9 @@ export function buildFxBundles(
           bundle.effects.push("penalty_draw");
           if (next.targetId) bundle.targetId = next.targetId;
           if (typeof next.amount === "number") bundle.amount = next.amount;
+        } else if (next.type === "roulette_open") {
+          bundle.effects.push("roulette");
+          if (next.targetId) bundle.targetId = next.targetId;
         } else {
           break;
         }
@@ -188,8 +193,8 @@ const SEAT_CX = 50;
 const SEAT_CY = 45;
 const SEAT_RX = 38;
 const SEAT_RY = 33;
-/** 自己固定在左下角，把桌布底部中央让给操作按钮行，右下让给发言 / 表情 */
-const ME_SEAT = { x: 14, y: 79 };
+/** 自己固定在左下角，把桌布底部中央让给操作按钮行，右下让给发言 / 表情；整体略向左移 */
+const ME_SEAT = { x: 10, y: 79 };
 
 /**
  * 对手席位角度（屏幕坐标系，0° 指向右侧，90° 指向下方）：

@@ -5,7 +5,9 @@ import { hashPassword, sanitizeUser, verifyPassword, verifyTotp, createSessionTo
 import { getAdminTotpSecret, getSessionSecret } from "./env";
 import {
   advanceTurn, applyTimeout, buildRoomSnapshot, callUno, challengeUno,
-  dismissRoulette, drawCard, kickPlayer, playCard, setReady, spinRoulette, startGame as engineStartGame,
+  dismissRoulette, drawCard, kickPlayer, playCard, reconcilePauseVoteOnLeave,
+  requestPause, setReady, setTurnTimer, spinRoulette, startGame as engineStartGame,
+  votePause,
 } from "./engine";
 import { getStore, type DataStore } from "./store";
 import { getMailStatus, sendMail } from "./mailer";
@@ -556,6 +558,19 @@ export class UnoService {
           current = res.room; events = res.events;
           break;
         }
+        case "request_pause": {
+          const kind = action.kind === "resume" ? "resume" : "pause";
+          const res = requestPause(current, clientId, kind, now);
+          if (res.error) throw new ServiceError(res.error);
+          current = res.room; events = res.events;
+          break;
+        }
+        case "vote_pause": {
+          const res = votePause(current, clientId, Boolean(action.approve), now);
+          if (res.error) throw new ServiceError(res.error);
+          current = res.room; events = res.events;
+          break;
+        }
         case "change_password": {
           if (current.hostId !== clientId) throw new ServiceError("只有房主可以设置密码", "FORBIDDEN", 403);
           current.passwordHash = action.password ? hashPassword(action.password.slice(0, 32)) : null;
@@ -596,28 +611,66 @@ export class UnoService {
       if (!room) return;
       const target = room.players.find((p) => p.id === clientId);
       if (!target) return;
+      const now = Date.now();
+      const wasPlaying = room.status === "playing";
       const targetIdx = room.players.findIndex((p) => p.id === clientId);
+      const wasCurrent = targetIdx === room.currentTurnIndex;
+      const events: GameEvent[] = [];
+
+      // 清除该玩家的座位与手牌，其余玩家继续游戏
       room.players = room.players.filter((p) => p.id !== clientId);
-      if (targetIdx < room.currentTurnIndex) room.currentTurnIndex -= 1;
-      else if (targetIdx === room.currentTurnIndex && room.currentTurnIndex >= room.players.length) room.currentTurnIndex = 0;
-      if (room.unoWindow?.playerId === clientId) room.unoWindow = null;
-      if (room.roulette?.playerId === clientId) room.roulette = null;
-      if (room.hostId === clientId) room.hostId = room.players[0]?.id ?? "";
-      if (room.players.length < ROOM_CAPACITY[room.type].min && room.status === "playing") {
-        room.status = "finished";
-        room.phase = "finished";
-        room.turnDeadlineMs = null;
-        room.roulette = null;
-      } else if (room.status === "playing") {
-        advanceTurn(room, config, Date.now(), 0);
-      }
       if (room.players.length === 0) {
         await this.store.deleteRoom(key);
-      } else {
-        room.version += 1;
-        await this.store.saveRoom(room);
+        return;
       }
-      await this.store.publish("room:" + key, { version: room.version, events: [{ type: "leave", message: `${target.name} 离开了房间`, createdAt: Date.now() }] });
+      if (targetIdx < room.currentTurnIndex) room.currentTurnIndex -= 1;
+      if (room.currentTurnIndex >= room.players.length) room.currentTurnIndex = 0;
+      if (room.hostId === clientId) room.hostId = room.players[0]?.id ?? "";
+
+      if (wasPlaying) {
+        if (room.roulette?.playerId === clientId) room.roulette = null;
+        let needFreshTurn = false;
+        if (room.unoWindow && (room.unoWindow.playerId === clientId || room.unoWindow.judgeId === clientId)) {
+          room.unoWindow = null;
+          if (room.phase === "uno_window") needFreshTurn = true;
+        }
+        if (wasCurrent) {
+          // 当前回合玩家离开：回合交给下一位，并清掉依赖其操作的临时状态
+          room.unoWindow = null;
+          room.roulette = null;
+          room.phase = "awaiting_play";
+          needFreshTurn = true;
+        }
+        if (needFreshTurn) {
+          room.phase = "awaiting_play";
+          setTurnTimer(room, config, now, now);
+          const nextP = room.players[room.currentTurnIndex];
+          if (nextP) {
+            events.push({ type: "turn", message: `轮到 ${nextP.name} 出牌`, playerId: nextP.id, createdAt: now });
+          }
+        }
+        reconcilePauseVoteOnLeave(room, clientId, now, events);
+        events.push({
+          type: "player_left",
+          message: `${target.name} 退出了房间`,
+          playerId: clientId,
+          createdAt: now,
+        });
+      } else {
+        events.push({
+          type: "player_left",
+          message: `${target.name} 退出了房间`,
+          playerId: clientId,
+          createdAt: now,
+        });
+      }
+
+      const stamped = events.map((e) => ({ ...e, id: e.id ?? nowId() }));
+      room.recentEvents = [...(room.recentEvents ?? []), ...stamped].slice(-40);
+      room.version += 1;
+      room.lastActivityAt = now;
+      await this.store.saveRoom(room);
+      await this.store.publish("room:" + key, { version: room.version, events: stamped });
     });
   }
 

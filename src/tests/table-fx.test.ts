@@ -115,7 +115,7 @@ describe("事件 → 动画批次", () => {
     expect(bundles[1]).toMatchObject({ kind: "roulette_result", playerId: "p2", outcome: 4, amount: 4 });
     expect(bundles[2]).toMatchObject({ kind: "roulette_result", playerId: "p3", outcome: "safe", amount: 0 });
     expect(isFxEvent({ type: "roulette_result", message: "", createdAt: T })).toBe(true);
-    expect(isFxEvent({ type: "roulette_open", message: "", createdAt: T })).toBe(false);
+    expect(isFxEvent({ type: "roulette_open", message: "", createdAt: T })).toBe(true);
   });
 });
 
@@ -125,7 +125,7 @@ describe("座位与气泡方位布局", () => {
       const ids = Array.from({ length: n }, (_, i) => `p${i}`);
       const seats = layoutSeats(ids, "p0");
       expect(seats).toHaveLength(n);
-      expect(seats[0]).toMatchObject({ playerId: "p0", x: 14, y: 79, isMe: true, bubbleSide: "above" });
+      expect(seats[0]).toMatchObject({ playerId: "p0", x: 10, y: 79, isMe: true, bubbleSide: "above" });
       expect(new Set(seats.map((s) => s.playerId)).size).toBe(n);
       const others = seats.slice(1);
       // 对手全部落在上半区，底部中央与右下留给出牌按钮、手牌区、表情/发言
@@ -166,7 +166,7 @@ describe("座位与气泡方位布局", () => {
     const four = layoutFixedSeats(["a", "b", "c", "d"], "a");
     expect(four).toHaveLength(4);
     expect(four.map((s) => s.playerId)).toEqual(["a", "b", "c", "d"]);
-    expect(four[0]).toMatchObject({ playerId: "a", x: 14, y: 79, isMe: true, bubbleSide: "above" });
+    expect(four[0]).toMatchObject({ playerId: "a", x: 10, y: 79, isMe: true, bubbleSide: "above" });
     expect(four[1]).toMatchObject({ playerId: "b", x: 18.9, y: 26.1, bubbleSide: "right" });
     expect(four[2]).toMatchObject({ playerId: "c", x: 50, y: 12, bubbleSide: "right" });
     expect(four[3]).toMatchObject({ playerId: "d", x: 87.6, y: 40.4, bubbleSide: "left" });

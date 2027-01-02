@@ -52,6 +52,8 @@
 { type: "change_password"; password: string | null } // 仅房主
 { type: "set_ready"; ready: boolean }         // 仅等待开局阶段的非房主玩家
 { type: "start_game" }                        // 仅房主，且非房主玩家全部准备后可用
+{ type: "request_pause"; kind: "pause" | "resume" } // 发起全票暂停/恢复表决（每人每局仅可发起 1 次暂停）
+{ type: "vote_pause"; approve: boolean }      // 其他玩家对暂停/恢复表决投票
 { type: "extend_table"; extraMinutes: number } // 仅房主
 { type: "heartbeat" }
 ```

@@ -52,6 +52,17 @@ export interface UnoWindow {
   /** 每个玩家在该 UNO 窗口内最多审判一次 */
   challengedBy: string[];
   resolved: boolean;
+  /** 只有该玩家（下家）可以审判；旧数据可能缺省 */
+  judgeId?: string;
+}
+
+/** 暂停 / 恢复继续 的全票表决状态 */
+export interface PauseVote {
+  requesterId: string;
+  kind: "pause" | "resume";
+  /** 已投同意票的其他玩家 id */
+  approvals: string[];
+  createdAt: number;
 }
 
 /** 俄罗斯转盘（命运转盘）：打出转盘牌后由下一位玩家开启 */
@@ -89,9 +100,19 @@ export interface Room {
   pendingColor: CardColor | null;
   /** 当前回合截止时间（服务端毫秒时间戳） */
   turnDeadlineMs: number | null;
+  /** 下一回合/下一次可操作开始生效的服务端时间（含 1 秒缓冲 / 功能牌展示锁） */
+  turnStartsAt?: number | null;
   /** 当前回合允许的出牌秒数（10 或 5） */
   turnDurationSec: number;
   unoWindow: UnoWindow | null;
+  /** 对局是否处于暂停状态 */
+  paused?: boolean;
+  /** 进入暂停的服务端时间戳，用于恢复时顺延各类倒计时 */
+  pausedAt?: number | null;
+  /** 正在进行的暂停/恢复全票表决 */
+  pauseVote?: PauseVote | null;
+  /** 本局已使用过「申请暂停」的玩家 id（每人每局 1 次） */
+  pauseUsedIds?: string[];
   /** 命运转盘状态；null 表示当前没有转盘 */
   roulette?: RouletteState | null;
   chat: ChatMessage[];
@@ -211,6 +232,8 @@ export interface RoomSnapshot {
   }>;
   currentTurnPlayerId: string | null;
   turnDeadlineMs: number | null;
+  /** 下一回合/下一次可操作开始生效的服务端时间（含 1 秒缓冲 / 功能牌展示锁） */
+  turnStartsAt: number | null;
   turnDurationSec: number;
   topCard: Card | null;
   /** 弃牌堆张数（含顶牌），用于按数量渲染叠牌式弃牌堆 */
@@ -218,6 +241,10 @@ export interface RoomSnapshot {
   pendingColor: CardColor | null;
   direction: 1 | -1;
   unoWindow: UnoWindow | null;
+  paused: boolean;
+  pausedAt: number | null;
+  pauseVote: PauseVote | null;
+  pauseUsedIds: string[];
   /** 命运转盘状态；null 表示当前没有转盘 */
   roulette: RouletteState | null;
   chat: ChatMessage[];
@@ -249,6 +276,8 @@ export type GameAction =
   | { type: "change_password"; password: string | null }
   | { type: "set_ready"; ready: boolean }
   | { type: "start_game" }
+  | { type: "request_pause"; kind: "pause" | "resume" }
+  | { type: "vote_pause"; approve: boolean }
   | { type: "extend_table"; extraMinutes: number }
   | { type: "heartbeat" };
 
